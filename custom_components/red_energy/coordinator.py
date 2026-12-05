@@ -761,35 +761,16 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
         """Get error recovery statistics."""
         return self._error_recovery.get_error_statistics()
 
-    async def async_refresh_credentials(
-        self, username: str, password: str
-    ) -> bool:
-        """Refresh credentials and test authentication."""
-        try:
-            # Update credentials
-            self.username = username
-            self.password = password
-            
-            # Clear cached auth token to force re-authentication
-            self.api._access_token = None
-            self.api._refresh_token = None
-            self.api._token_expires = None
-            
-            # Test new credentials
-            success = await self.api.authenticate(username, password)
-            if success:
-                # Clear cached data to force refresh
-                self._customer_data = None
-                self._properties = []
-                
-                # Trigger data refresh
-                await self.async_refresh()
-                
-            return success
-            
-        except Exception as err:
-            _LOGGER.error("Failed to refresh credentials: %s", err)
-            return False
+    async def async_refresh_credentials(self, username: str, password: str) -> None:
+        """Sign in with new credentials, and adopt them only if that works.
+
+        The API client keeps its current tokens until a sign-in succeeds, so
+        they are not cleared first. Raises RedEnergyAuthError if rejected, or
+        RedEnergyAPIError if sign-in couldn't be completed.
+        """
+        await self.api.authenticate(username, password)
+        self.username = username
+        self.password = password
 
     async def async_update_account_selection(
         self, selected_accounts: list[str], services: list[str]

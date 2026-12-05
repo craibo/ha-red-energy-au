@@ -47,7 +47,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 
 ### Service Calls
 - Manual data refresh
-- Credential updates (email and password accounts)
+- Credential updates (email and password accounts, administrators): the new password is checked, then saved
 - Usage export to a JSON or CSV file in the configuration directory (administrators)
 
 ## Setup

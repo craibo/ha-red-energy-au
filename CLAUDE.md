@@ -171,7 +171,7 @@ Production enhancements (not all are wired into the polling path):
 ### Supporting Files
 
 - `data_validation.py` — validates and transforms all API responses before coordinator stores them
-- `services.py` — implements `red_energy.refresh_data`, `red_energy.update_credentials`, `red_energy.export_data` (`export_data` is an admin service)
+- `services.py` — implements `red_energy.refresh_data`, `red_energy.update_credentials`, `red_energy.export_data` (the last two are admin services). `update_credentials` saves a password only after a successful sign-in; services are registered only once an entry has loaded
 - `export.py` — writes `export_data` files to `<config>/red_energy_exports/` (never `www/`; 0700/0600, no symlinks or overwrites). Fields are allowlisted: no personal data or property IDs in files
 - `button.py` — a "Refresh metadata" button per account
 - `diagnostics.py` — provides debug data for HA diagnostics download (personal data redacted)

@@ -28,7 +28,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
-from custom_components.red_energy import config_flow, coordinator
+from custom_components.red_energy import config_flow, coordinator, services
 from custom_components.red_energy.api import RedEnergyAPI
 from custom_components.red_energy.config_migration import CURRENT_CONFIG_VERSION
 from custom_components.red_energy.const import DOMAIN
@@ -124,7 +124,7 @@ def red_energy(monkeypatch):
         return api._transform_usage_data(raw, consumer_number, from_date, to_date)
 
     # No network: every Red Energy call below is faked, so the session is unused.
-    for module in (coordinator, config_flow):
+    for module in (coordinator, config_flow, services):
         monkeypatch.setattr(module, "async_get_clientsession", lambda hass: MagicMock())
     monkeypatch.setattr(RedEnergyAPI, "authenticate", authenticate)
     monkeypatch.setattr(RedEnergyAPI, "authenticate_with_refresh_token", authenticate_with_refresh_token)
@@ -170,6 +170,7 @@ async def add_entry(
     data: dict | None = None,
     options: dict | None = None,
     unique_id: str = FAKE_EMAIL,
+    expect_loaded: bool = True,
 ) -> config_entries.ConfigEntry:
     """Add a config entry and let Home Assistant set it up."""
     entry = config_entries.ConfigEntry(
@@ -192,5 +193,5 @@ async def add_entry(
     )
     await hass.config_entries.async_add(entry)
     await hass.async_block_till_done()
-    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert (entry.state is config_entries.ConfigEntryState.LOADED) == expect_loaded
     return entry

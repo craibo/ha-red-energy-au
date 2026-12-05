@@ -6,11 +6,16 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service import async_register_admin_service
 
-from .const import DOMAIN
+from .api import RedEnergyAPI, RedEnergyAPIError, RedEnergyAuthError
+from .const import AUTH_METHOD_PASSWORD, CONF_AUTH_METHOD, DOMAIN
 from .coordinator import RedEnergyDataCoordinator
 from .export import async_export_usage
 
@@ -28,6 +33,64 @@ SERVICE_EXPORT_DATA_SCHEMA = vol.Schema({
     vol.Optional("format", default="json"): vol.In(["json", "csv"]),
     vol.Optional("days", default=30): vol.All(vol.Coerce(int), vol.Range(min=1, max=365)),
 })
+
+
+def _password_entries(hass: HomeAssistant, username: str) -> list[ConfigEntry]:
+    """Return the password sign-in entries set up with this username.
+
+    Errors raised here are shown to the caller and can be logged by Home
+    Assistant, so they never quote the username.
+    """
+    wanted = username.strip().lower()
+    matching = [
+        entry for entry in hass.config_entries.async_entries(DOMAIN)
+        if str(entry.data.get(CONF_USERNAME, "")).strip().lower() == wanted
+    ]
+    entries = [
+        entry for entry in matching
+        if entry.data.get(CONF_AUTH_METHOD, AUTH_METHOD_PASSWORD) == AUTH_METHOD_PASSWORD
+    ]
+    if entries:
+        return entries
+    if matching:
+        raise ServiceValidationError(
+            "This account uses browser sign-in, which has no password. "
+            "Use the Re-authenticate notification instead."
+        )
+    raise ServiceValidationError("No Red Energy integration is set up with that username")
+
+
+async def _async_update_password(hass: HomeAssistant, username: str, password: str) -> None:
+    """Check a new password with Red Energy and, only if it works, save it."""
+    for entry in _password_entries(hass, username):
+        coordinator: RedEnergyDataCoordinator | None = (
+            hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("coordinator")
+        )
+        try:
+            if coordinator is not None:
+                await coordinator.async_refresh_credentials(entry.data[CONF_USERNAME], password)
+            else:
+                # Setup failed, so there is no running client to check with.
+                api = RedEnergyAPI(async_get_clientsession(hass))
+                await api.authenticate(entry.data[CONF_USERNAME], password)
+        except RedEnergyAuthError as err:
+            raise HomeAssistantError(
+                "Red Energy rejected the new password. The saved credentials are unchanged."
+            ) from err
+        except RedEnergyAPIError as err:
+            raise HomeAssistantError(
+                "Could not reach Red Energy to check the new password. "
+                "The saved credentials are unchanged."
+            ) from err
+
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_PASSWORD: password}
+        )
+        _LOGGER.info("Saved new credentials for config entry %s", entry.entry_id)
+        if coordinator is not None:
+            await coordinator.async_request_refresh()
+        else:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 async def async_setup_services(hass: HomeAssistant) -> None:
@@ -51,33 +114,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         _LOGGER.info("Completed manual refresh for %d coordinators", refresh_count)
     
     async def async_update_credentials(call: ServiceCall) -> None:
-        """Service call to update credentials for a specific integration."""
-        username = call.data["username"]
-        password = call.data["password"]
-        
+        """Service call to update the password of a password sign-in entry."""
         _LOGGER.info("Credential update requested")
-        
-        # Find coordinator matching the username
-        updated = False
-        for entry_id, entry_data in hass.data[DOMAIN].items():
-            coordinator: RedEnergyDataCoordinator = entry_data.get("coordinator")
-            if coordinator and coordinator.username == username:
-                try:
-                    success = await coordinator.async_refresh_credentials(
-                        username, password
-                    )
-                    if success:
-                        _LOGGER.info("Successfully updated credentials")
-                        updated = True
-                    else:
-                        _LOGGER.error("Failed to validate new credentials")
-                except Exception as err:
-                    _LOGGER.error("Error updating credentials: %s", err)
-                break
-        
-        if not updated:
-            _LOGGER.warning("No matching coordinator found for that username")
-    
+        await _async_update_password(hass, call.data["username"], call.data["password"])
+
     async def async_export_data(call: ServiceCall) -> None:
         """Service call to export usage data to a file."""
         export_format = call.data["format"]
@@ -109,8 +149,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN, "refresh_data", async_refresh_data, schema=SERVICE_REFRESH_DATA_SCHEMA
     )
     
-    hass.services.async_register(
-        DOMAIN, "update_credentials", async_update_credentials, schema=SERVICE_UPDATE_CREDENTIALS_SCHEMA
+    # Admin only: it changes the saved sign-in.
+    async_register_admin_service(
+        hass, DOMAIN, "update_credentials", async_update_credentials,
+        schema=SERVICE_UPDATE_CREDENTIALS_SCHEMA,
     )
     
     # Admin only: it writes files into the config directory. Calls without a

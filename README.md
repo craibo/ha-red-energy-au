@@ -262,7 +262,7 @@ Saves the last `days` days, ending yesterday, to a new file in `red_energy_expor
 
 ### Update Credentials
 
-For accounts set up with an email and password. The `username` must match the one the integration was set up with. The new password is used until the next reload or restart; it is not saved to the integration's configuration. Accounts that use [Browser sign-in](#browser-sign-in) re-authenticate through the **Re-authenticate** notification instead.
+For accounts set up with an email and password. Use it after changing your Red Energy password. The `username` must be the one the integration was set up with (capitals don't matter).
 
 ```yaml
 service: red_energy.update_credentials
@@ -270,6 +270,12 @@ data:
   username: "your@email.com"
   password: "newpassword"
 ```
+
+- The new password is checked with Red Energy first and saved only if sign-in works. If it is rejected, or Red Energy can't be reached, the call fails and the old credentials stay.
+- Only administrators can call this service. Automations can call it too.
+- Home Assistant itself records service call data at debug level and in automation traces, so don't put a real password in an automation, and leave `homeassistant.core` debug logging off when you run it.
+- Accounts that use [Browser sign-in](#browser-sign-in) re-authenticate through the **Re-authenticate** notification instead.
+- The service exists only while at least one Red Energy entry has loaded. If your only entry can't load after a restart because the password changed, remove it and add it again.
 
 ## Energy Dashboard Integration
 
