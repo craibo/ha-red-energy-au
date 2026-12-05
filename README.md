@@ -261,6 +261,7 @@ Saves the last `days` days, ending yesterday, to a new file in `red_energy_expor
 - If Red Energy refuses part of the period, the rest is still saved and the notification says so. If Red Energy can't be reached, no file is written and the call fails.
 - The folder and files are readable only by the user Home Assistant runs as. Existing files are never overwritten, and the integration never deletes them. Home Assistant backups include them.
 - Only administrators can call this service. Automations can call it too.
+- Only one export runs at a time; a call made while one is running fails.
 
 ### Update Credentials
 

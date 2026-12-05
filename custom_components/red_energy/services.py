@@ -1,6 +1,7 @@
 """Red Energy integration services."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -111,6 +112,7 @@ async def _async_update_password(hass: HomeAssistant, username: str, password: s
 
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Set up services for Red Energy integration."""
+    export_lock = asyncio.Lock()
     
     async def async_refresh_data(call: ServiceCall) -> None:
         """Service call to manually refresh data for all coordinators."""
@@ -143,7 +145,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         _LOGGER.info("Data export requested: format=%s, days=%d", export_format, days)
 
-        path, incomplete = await async_export_usage(hass, export_format, days)
+        # One at a time: each can make many API requests. Nothing awaits
+        # between the check and taking the lock.
+        if export_lock.locked():
+            raise ServiceValidationError("A Red Energy export is already running")
+        async with export_lock:
+            path, incomplete = await async_export_usage(hass, export_format, days)
         _LOGGER.info("Export written to %s", path)
 
         message = (

@@ -1,6 +1,7 @@
 """red_energy.export_data writes a real file (run against a real Home Assistant)."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -8,12 +9,13 @@ import os
 import stat
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.components import persistent_notification
 from homeassistant.core import Context
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.util import dt as dt_util
 
 from custom_components.red_energy import export
@@ -266,3 +268,40 @@ async def test_gas_export_holds_the_latest_billed_period(real_hass, red_energy, 
     [service] = json.loads(path.read_text())["accounts"][0]["services"]
     assert service["daily_data"] == []
     assert service["billed_periods"][0]["consumption_mj"] == 900.0
+
+
+async def test_second_export_is_refused_while_one_is_running(real_hass, red_energy, monkeypatch):
+    await add_entry(real_hass)
+    coordinator = next(iter(real_hass.data[DOMAIN].values()))["coordinator"]
+    fetch = coordinator.api.get_usage_data
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow(*args):
+        started.set()
+        await release.wait()
+        return await fetch(*args)
+
+    monkeypatch.setattr(coordinator.api, "get_usage_data", slow)
+    first = asyncio.create_task(_export(real_hass, days=2))
+    await started.wait()
+
+    with pytest.raises(ServiceValidationError, match="already running"):
+        await asyncio.wait_for(_export(real_hass, days=2), 5)
+
+    release.set()
+    await first
+    assert len(_exports(real_hass)) == 1
+
+
+async def test_export_works_again_after_a_failed_one(real_hass, red_energy, monkeypatch):
+    await add_entry(real_hass)
+    coordinator = next(iter(real_hass.data[DOMAIN].values()))["coordinator"]
+    fetch = coordinator.api.get_usage_data
+    monkeypatch.setattr(coordinator.api, "get_usage_data", AsyncMock(side_effect=TimeoutError))
+    with pytest.raises(HomeAssistantError):
+        await _export(real_hass)
+    monkeypatch.setattr(coordinator.api, "get_usage_data", fetch)
+
+    await _export(real_hass)
+
+    assert len(_exports(real_hass)) == 1
