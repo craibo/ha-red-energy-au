@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import secrets
 import string
@@ -18,6 +17,7 @@ import base64
 import aiohttp
 
 from .const import API_TIMEOUT, CLIENT_ID
+from .data_validation import describe_shape
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -271,9 +271,9 @@ class RedEnergyAPI:
                     error = query_params.get("error", ["Unknown error"])[0]
                     error_description = query_params.get("error_description", [""])[0]
                     _LOGGER.error(
-                        "Authorization failed - Error: %s, Description: %s, Full params: %s. "
+                        "Authorization failed - Error: %s, Description: %s, Params: %s. "
                         "This may indicate invalid client_id, expired session_token, or OAuth2 configuration issues.",
-                        error, error_description, query_params
+                        error, error_description, sorted(query_params)
                     )
                     raise RedEnergyAuthError(f"Authorization failed: {error} - {error_description}")
                 
@@ -328,14 +328,14 @@ class RedEnergyAPI:
     async def test_credentials(self, username: str, password: str) -> bool:
         """Test if credentials are valid by attempting full authentication."""
         try:
-            _LOGGER.debug("Testing credentials for user: %s", username)
+            _LOGGER.debug("Testing credentials")
             # Perform full authentication to get access token
             return await self.authenticate(username, password)
         except RedEnergyAuthError as err:
             _LOGGER.debug("Credential test failed with RedEnergyAuthError: %s", err)
             return False
         except Exception as err:
-            _LOGGER.error("Unexpected error during credential test for user %s: %s", username, err, exc_info=True)
+            _LOGGER.error("Unexpected error during credential test: %s", err, exc_info=True)
             return False
 
     @property
@@ -524,47 +524,12 @@ class RedEnergyAPI:
                 response.raise_for_status()
                 raw_data = await response.json()
                 
-                # Enhanced logging for investigation
-                _LOGGER.debug("=" * 80)
-                _LOGGER.debug("RAW USAGE API RESPONSE - DETAILED ANALYSIS")
-                _LOGGER.debug("=" * 80)
-                _LOGGER.debug("Request Parameters:")
-                _LOGGER.debug("  Consumer Number: %s", consumer_number)
-                _LOGGER.debug("  Date Range: %s to %s", params['fromDate'], params['toDate'])
-                _LOGGER.debug("")
-                _LOGGER.debug("Response Analysis:")
-                _LOGGER.debug("  Data Type: %s", type(raw_data).__name__)
-                
-                if isinstance(raw_data, list):
-                    _LOGGER.debug("  Array Length: %d items", len(raw_data))
-                    if raw_data:
-                        _LOGGER.debug("  First Item Type: %s", type(raw_data[0]).__name__)
-                        if isinstance(raw_data[0], dict):
-                            _LOGGER.debug("  First Item Keys: %s", list(raw_data[0].keys()))
-                elif isinstance(raw_data, dict):
-                    _LOGGER.debug("  Dictionary Keys: %s", list(raw_data.keys()))
-                    for key, value in raw_data.items():
-                        if isinstance(value, list):
-                            _LOGGER.debug("    - %s: list with %d items", key, len(value))
-                        elif isinstance(value, dict):
-                            _LOGGER.debug("    - %s: dict with keys %s", key, list(value.keys()))
-                        else:
-                            _LOGGER.debug("    - %s: %s = %s", key, type(value).__name__, value)
-                
-                _LOGGER.debug("")
-                _LOGGER.debug("Complete JSON Response (pretty-printed):")
-                try:
-                    pretty_json = json.dumps(raw_data, indent=2, default=str)
-                    # Split by lines to log each line separately (better for log viewing)
-                    for line in pretty_json.split('\n')[:100]:  # Limit to first 100 lines
-                        _LOGGER.debug("  %s", line)
-                    if len(pretty_json.split('\n')) > 100:
-                        _LOGGER.debug("  ... (truncated, %d total lines)", len(pretty_json.split('\n')))
-                except Exception as err:
-                    _LOGGER.debug("  Unable to pretty-print JSON: %s", err)
-                    _LOGGER.debug("  Raw data: %s", raw_data)
-                
-                _LOGGER.debug("=" * 80)
+                # Shape only: values can hold personal data and users paste
+                # DEBUG logs into public issues (see log_shape).
+                _LOGGER.debug(
+                    "Usage response for consumer %s, %s to %s: %s",
+                    consumer_number, params['fromDate'], params['toDate'], describe_shape(raw_data),
+                )
                 
                 # Transform API response to expected format
                 return self._transform_usage_data(raw_data, consumer_number, from_date, to_date)
@@ -605,7 +570,7 @@ class RedEnergyAPI:
 
                 response.raise_for_status()
                 raw_data = await response.json()
-                _LOGGER.debug("Raw /usage/billed response for consumer %s: %s", consumer_number, raw_data)
+                _LOGGER.debug("/usage/billed response for consumer %s: %s", consumer_number, describe_shape(raw_data))
                 return raw_data
 
     async def get_bills(self) -> list[dict[str, Any]]:
@@ -623,7 +588,7 @@ class RedEnergyAPI:
             async with self._session.get(url, headers=headers) as response:
                 response.raise_for_status()
                 raw_data = await response.json()
-                _LOGGER.debug("Raw /bills response: %s", raw_data)
+                _LOGGER.debug("/bills response: %s", describe_shape(raw_data))
                 return raw_data
     
     async def _ensure_valid_token(self) -> None:
@@ -762,8 +727,8 @@ class RedEnergyAPI:
         
         # Case 5: Unexpected format - log error but return empty structure
         _LOGGER.error(
-            "Unexpected usage data format: type=%s, data=%s - returning empty structure",
-            type(raw_data), raw_data
+            "Unexpected usage data format: %s - returning empty structure",
+            describe_shape(raw_data)
         )
         return {
             "consumer_number": str(consumer_number),
@@ -798,16 +763,7 @@ class RedEnergyAPI:
             _LOGGER.debug("=" * 80)
             _LOGGER.debug("USAGE ENTRY FIELD MAPPING (First Entry)")
             _LOGGER.debug("=" * 80)
-            _LOGGER.debug("Original Entry Structure:")
-            try:
-                # Log just the keys and top-level values, not the huge halfHours array
-                summary = {k: (f"[{len(v)} items]" if isinstance(v, list) else v) 
-                          for k, v in entry.items()}
-                pretty_entry = json.dumps(summary, indent=2, default=str)
-                for line in pretty_entry.split('\n'):
-                    _LOGGER.debug("  %s", line)
-            except Exception:
-                _LOGGER.debug("  %s", entry)
+            _LOGGER.debug("Original Entry Structure: %s", describe_shape(entry))
             self._logged_entry_mapping = True
         
         # Extract date from usageDate field

@@ -26,6 +26,7 @@ from .api import (
 from .config_migration import CURRENT_CONFIG_VERSION
 from .data_validation import (
     build_property_display_name,
+    describe_shape,
     validate_config_data,
     validate_customer_data,
     validate_properties_data,
@@ -130,9 +131,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
         
         if not auth_success:
             _LOGGER.error(
-                "Authentication failed for user %s - credentials rejected by Red Energy API. "
-                "Please verify username and password are correct",
-                data[CONF_USERNAME]
+                "Authentication failed - credentials rejected by Red Energy API. "
+                "Please verify username and password are correct"
             )
             raise InvalidAuth
         
@@ -141,31 +141,31 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
         raise
     except RedEnergyAuthError as err:
         _LOGGER.error(
-            "Red Energy authentication error for user %s: %s. "
+            "Red Energy authentication error: %s. "
             "This typically indicates invalid credentials. "
             "Verify username/password work in Red Energy app.",
-            data[CONF_USERNAME], err
+            err
         )
         raise InvalidAuth from err
     except DataValidationError as err:
         _LOGGER.error(
-            "Data validation error for user %s: %s. "
+            "Data validation error: %s. "
             "The API response format may have changed or returned invalid data.",
-            data[CONF_USERNAME], err
+            err
         )
         raise CannotConnect from err
     except RedEnergyAPIError as err:
         _LOGGER.error(
-            "Red Energy API error for user %s: %s. "
+            "Red Energy API error: %s. "
             "This may indicate network issues, API unavailability, or invalid API responses.",
-            data[CONF_USERNAME], err
+            err
         )
         raise CannotConnect from err
     except Exception as err:
         _LOGGER.exception(
-            "Unexpected error during Red Energy validation for user %s: %s. "
+            "Unexpected error during Red Energy validation: %s. "
             "This may indicate a bug in the integration or unexpected API behavior.",
-            data[CONF_USERNAME], err
+            err
         )
         raise UnknownError from err
 
@@ -313,14 +313,14 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         _LOGGER.info("CONFIG FLOW - Retrieved %d validated properties", len(accounts))
         for idx, account in enumerate(accounts):
             _LOGGER.info(
-                "  Property %d: id=%s name=%s services=%d",
-                idx, account.get("id"), account.get("name"), len(account.get("services", [])),
+                "  Property %d: id=%s services=%d",
+                idx, account.get("id"), len(account.get("services", [])),
             )
 
         # Auto-select all accounts - properties are already validated with IDs
         selected_accounts = [account["id"] for account in accounts]
         if not selected_accounts:
-            _LOGGER.error("No valid account IDs found in properties. Raw accounts: %s", accounts)
+            _LOGGER.error("No valid account IDs found in properties: %s", describe_shape(accounts))
             return None
 
         # Accounts are now selected individually and each only ever bills
