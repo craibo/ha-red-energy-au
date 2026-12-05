@@ -20,12 +20,14 @@ from .const import (
     SERVICE_TYPE_ELECTRICITY,
 )
 from .coordinator import RedEnergyDataCoordinator
+from .data_validation import install_log_redaction, register_property_id
 from .services import async_setup_services, async_unload_services
 
 if TYPE_CHECKING:
     pass
 
 _LOGGER = logging.getLogger(__name__)
+install_log_redaction(__name__)
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON]
 
@@ -33,6 +35,10 @@ PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON]
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Migrate config entry to current version."""
     from .config_migration import RedEnergyConfigMigrator
+    
+    # Stored IDs may be address-derived; register before anything logs them.
+    for account_id in entry.data.get(DATA_SELECTED_ACCOUNTS, []):
+        register_property_id(account_id)
     
     _LOGGER.info("Migrating Red Energy config entry from version %s", entry.version)
     
@@ -58,6 +64,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     auth_method = entry.data.get(CONF_AUTH_METHOD, AUTH_METHOD_PASSWORD)
     selected_accounts = entry.data.get(DATA_SELECTED_ACCOUNTS, [])
     services = entry.data.get("services", [SERVICE_TYPE_ELECTRICITY])
+    for account_id in selected_accounts:
+        register_property_id(account_id)
     
     _LOGGER.debug(
         "Configuration: accounts=%s, services=%s",

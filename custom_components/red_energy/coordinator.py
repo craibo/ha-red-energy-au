@@ -17,6 +17,7 @@ from .cl2_inference import infer_cl2_interval, resolve_rate_roles
 from .data_validation import (
     DataValidationError,
     describe_shape,
+    redact,
     validate_billed_usage,
     validate_customer_data,
     validate_meter_reading,
@@ -409,7 +410,8 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
             
             if not usage_data:
                 available_ids = [str(p.get('id')) for p in self._properties]
-                error_msg = (
+                # Redacted here: Home Assistant logs the UpdateFailed itself.
+                error_msg = redact(
                     f"No usage data retrieved for any configured services. "
                     f"Processed {len(self._properties)} properties, "
                     f"matched {matched_properties}, skipped {skipped_properties}. "
