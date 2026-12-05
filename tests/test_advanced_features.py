@@ -29,7 +29,6 @@ def test_services_file_structure():
     
     # Check for service functions
     assert "async_setup_services" in content
-    assert "async_unload_services" in content
     assert "async_refresh_data" in content
     assert "async_update_credentials" in content
     assert "async_export_data" in content
@@ -111,8 +110,7 @@ def test_init_services_integration():
     
     # Check for services integration
     assert "async_setup_services" in content
-    assert "async_unload_services" in content
-    assert "if len(hass.data[DOMAIN]) == 1:" in content  # Services setup condition
+    assert "async def async_setup(" in content  # Services outlive config entries
 
 
 def test_manifest_updated():

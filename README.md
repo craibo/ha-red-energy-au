@@ -237,6 +237,8 @@ to_date: "2025-10-07"
 
 ## Service Calls
 
+The services are available once Home Assistant has loaded the integration, even if no account could be set up. A call that needs a loaded account then fails with an error.
+
 ### Manual Data Refresh
 ```yaml
 service: red_energy.refresh_data
@@ -275,7 +277,7 @@ data:
 - Only administrators can call this service. Automations can call it too.
 - Home Assistant itself records service call data at debug level and in automation traces, so don't put a real password in an automation, and leave `homeassistant.core` debug logging off when you run it.
 - Accounts that use [Browser sign-in](#browser-sign-in) re-authenticate through the **Re-authenticate** notification instead.
-- The service exists only while at least one Red Energy entry has loaded. If your only entry can't load after a restart because the password changed, remove it and add it again.
+- It also works when the integration can't load because the password changed, for example after a restart: the saved entry is updated and reloaded.
 
 ## Energy Dashboard Integration
 

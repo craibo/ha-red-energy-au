@@ -115,9 +115,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def async_refresh_data(call: ServiceCall) -> None:
         """Service call to manually refresh data for all coordinators."""
         _LOGGER.info("Manual data refresh requested")
-        
+        if not hass.data.get(DOMAIN):
+            raise ServiceValidationError("No Red Energy integration is loaded")
+
         refresh_count = 0
-        for entry_id, entry_data in hass.data[DOMAIN].items():
+        for entry_id, entry_data in list(hass.data[DOMAIN].items()):
             coordinator: RedEnergyDataCoordinator = entry_data.get("coordinator")
             if coordinator:
                 try:
@@ -178,14 +180,3 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     )
     
     _LOGGER.info("Red Energy services registered successfully")
-
-
-async def async_unload_services(hass: HomeAssistant) -> None:
-    """Unload services when integration is removed."""
-    services = ["refresh_data", "update_credentials", "export_data"]
-    
-    for service in services:
-        if hass.services.has_service(DOMAIN, service):
-            hass.services.async_remove(DOMAIN, service)
-    
-    _LOGGER.info("Red Energy services unloaded successfully")

@@ -8,6 +8,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
@@ -21,7 +23,7 @@ from .const import (
 )
 from .coordinator import RedEnergyDataCoordinator
 from .data_validation import install_log_redaction, register_property_id
-from .services import async_setup_services, async_unload_services
+from .services import async_setup_services
 
 if TYPE_CHECKING:
     pass
@@ -30,6 +32,17 @@ _LOGGER = logging.getLogger(__name__)
 install_log_redaction(__name__)
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the services.
+
+    Here rather than per entry, so that update_credentials is there to fix an
+    entry that can't load.
+    """
+    await async_setup_services(hass)
+    return True
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -128,10 +141,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.error("Failed to set up platforms: %s", err, exc_info=True)
         raise
     
-    # Set up services (only once for the first entry)
-    if len(hass.data[DOMAIN]) == 1:
-        await async_setup_services(hass)
-    
     _LOGGER.info(
         "Red Energy integration setup complete for %s accounts with %s services",
         len(selected_accounts),
@@ -174,8 +183,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # Remove domain data if empty
         if not hass.data[DOMAIN]:
             hass.data.pop(DOMAIN)
-            # Unload services when last integration is removed
-            await async_unload_services(hass)
         
         _LOGGER.debug("Red Energy integration unloaded successfully")
     
