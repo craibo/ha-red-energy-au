@@ -307,7 +307,10 @@ The daily and current-period sensors are unchanged and can still be used on dash
 
 ## Troubleshooting
 
-**Authentication failures**
+**"Failed to connect to Red Energy" during sign-in**
+- Red Energy's sign-in or data service is unreachable, unavailable or limiting requests. Your password hasn't been rejected; try again later
+
+**"Invalid username or password" / authentication failures**
 - Verify username/password are correct
 - Check for account lockouts on Red Energy website
 - Ensure VPN is disabled during authentication

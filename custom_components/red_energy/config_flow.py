@@ -161,6 +161,10 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
             err
         )
         raise CannotConnect from err
+    except (aiohttp.ClientError, TimeoutError) as err:
+        # Sign-in worked but the account data couldn't be fetched.
+        _LOGGER.error("Could not fetch the Red Energy account: %s", type(err).__name__)
+        raise CannotConnect from err
     except Exception as err:
         _LOGGER.exception(
             "Unexpected error during Red Energy validation: %s. "

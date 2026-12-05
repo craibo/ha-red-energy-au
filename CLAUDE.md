@@ -69,6 +69,8 @@ Red Energy uses **OAuth2 PKCE via Okta** (redenergy.okta.com). The flow in `api.
 
 **Browser sign-in (issue #103)** — for SSO/email-code users with no password. The org is Okta Identity Engine, but `CLIENT_ID` only allows the `authorization_code` + `refresh_token` grants, so the IDX/interaction-code API is unavailable. Instead `async_create_browser_login()` builds a PKCE authorize URL without a `sessionToken`. The user signs in on the hosted page and pastes the `au.com.redenergy://callback?code=…` URL (taken from the 302 `location` header in the browser's Network tab). `async_complete_browser_login()` exchanges it. These entries store `auth_method: "browser"` + `refresh_token` (no password). Okta rotates the refresh token on every refresh, so the coordinator persists each new one via `set_refresh_token_listener`. It logs in with `authenticate_with_refresh_token()` and raises `ConfigEntryAuthFailed` (→ `async_step_reauth`) only when the token endpoint returns 400/401. Entries without `auth_method` are password entries, so no config migration is needed.
 
+Sign-in errors: `RedEnergyAuthError` means rejected (HTTP 400/401/403, non-`SUCCESS` Okta status, redirect `error=`); a plain `RedEnergyAPIError` means it couldn't be completed (429, 5xx, network, unexpected responses) and must show "cannot connect", never "invalid password". `RedEnergyAuthError` subclasses `RedEnergyAPIError`, so catch it first.
+
 Okta client ID is hardcoded in `const.py`. VPN must be disabled when authenticating.
 
 ### Data Flow
