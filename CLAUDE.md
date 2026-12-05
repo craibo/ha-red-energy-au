@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-A Home Assistant custom integration for Red Energy (Australian energy provider) that polls a private API for electricity and gas usage data. Deployed via HACS. Current version: 1.22.0.
+A Home Assistant custom integration for Red Energy (Australian energy provider) that polls a private API for electricity and gas usage data. Deployed via HACS. The current version is in `custom_components/red_energy/manifest.json`.
 
 ## Branch Workflow
 
@@ -39,7 +39,7 @@ pytest tests/ -v
 pytest tests/test_coordinator.py -v
 
 # Run a single test
-pytest tests/test_coordinator.py::TestCoordinator::test_update -v
+pytest tests/test_coordinator.py::test_data_validation_basic -v
 
 # Lint (syntax errors only — strict)
 flake8 custom_components --count --select=E9,F63,F7,F82 --show-source --statistics
@@ -69,7 +69,7 @@ Red Energy uses **OAuth2 PKCE via Okta** (redenergy.okta.com). The flow in `api.
 
 **Browser sign-in (issue #103)** — for SSO/email-code users with no password. The org is Okta Identity Engine, but `CLIENT_ID` only allows the `authorization_code` + `refresh_token` grants, so the IDX/interaction-code API is unavailable. Instead `async_create_browser_login()` builds a PKCE authorize URL without a `sessionToken`. The user signs in on the hosted page and pastes the `au.com.redenergy://callback?code=…` URL (taken from the 302 `location` header in the browser's Network tab). `async_complete_browser_login()` exchanges it. These entries store `auth_method: "browser"` + `refresh_token` (no password). Okta rotates the refresh token on every refresh, so the coordinator persists each new one via `set_refresh_token_listener`. It logs in with `authenticate_with_refresh_token()` and raises `ConfigEntryAuthFailed` (→ `async_step_reauth`) only when the token endpoint returns 400/401. Entries without `auth_method` are password entries, so no config migration is needed.
 
-Okta client ID is hardcoded in `const.py`. VPN must be disabled when authenticating. Users must capture `client_id` from the Red Energy mobile app.
+Okta client ID is hardcoded in `const.py`. VPN must be disabled when authenticating.
 
 ### Data Flow
 
@@ -102,7 +102,7 @@ The Red Energy API uses non-standard field names:
 | `utility: "G"` | `type: "gas"` | Utility code mapping |
 | `consumerNumber` | `consumer_number` | camelCase → snake_case |
 | `status: "ON"` | `active: true` | String → bool |
-| `accountNumber` | `id` | Primary property identifier |
+| `propertyPhysicalNumber` + `accountNumber` | `id` | `{physical}.{account}`, used when there's no `id`/`propertyNumber`; falls back to `accountNumber`, then a synthetic `property_...` ID built from the address |
 | `suburb` | `city` | Australian terminology |
 | `displayAddresses.shortForm` | `name` | Preferred property display name |
 
@@ -146,30 +146,31 @@ Gas and BASIC meters don't get the interval usage sensors (`_requires_usage_data
 
 Unique IDs follow the pattern: `{domain}_{entry_id}_{property_id}_{service_type}_{sensor_type}`
 
-`TOTAL` state-class sensors (`total_import_usage`, `total_export_usage`, `total_import_cost`, `total_export_credit`) set `last_reset` to `lastBillDate` so HA's Energy Dashboard statistics reset correctly at the billing period boundary.
+Current-period `TOTAL` state-class sensors (e.g. `current_period_import_usage`, `current_period_export_credit`) set `last_reset` to the day after `lastBillDate` so HA's Energy Dashboard statistics reset correctly at the billing period boundary.
 
 ### Billing Period
 
-`coordinator.py:_get_usage_period_dates()` reads `lastBillDate` from the service metadata and uses it as the start date for the usage fetch. Falls back to 30 days if missing or invalid.
+`coordinator.py:_get_usage_period_dates()` starts the usage fetch the day after the service's `lastBillDate` (falling back to 30 days if missing, invalid or in the future) and ends it today, capped at the day before `nextBillDate`.
 
 ### Stage 5 Components
 
-Production enhancements loaded by `__init__.py` at setup time:
+Production enhancements (not all are wired into the polling path):
 
 | File | Role |
 |------|------|
-| `state_manager.py` | Persists entity states to disk; restores on HA restart |
+| `state_manager.py` | Loaded/saved on setup/unload; no sensor records state into it |
 | `device_manager.py` | Manages device registry entries per property |
-| `error_recovery.py` | Circuit breaker + retry with exponential backoff |
+| `error_recovery.py` | Circuit breaker + backoff; not used by normal polling (transient retries are in `coordinator._async_update_data`) |
 | `performance.py` | Timing and memory metrics |
-| `config_migration.py` | Migrates config entries v1→v6 automatically |
+| `config_migration.py` | Migrates config entries to `CURRENT_CONFIG_VERSION` automatically |
 
 ### Supporting Files
 
 - `data_validation.py` — validates and transforms all API responses before coordinator stores them
 - `services.py` — implements `red_energy.refresh_data`, `red_energy.update_credentials`, `red_energy.export_data`
-- `button.py` — exposes refresh/export/credential-update actions as HA button entities
-- `diagnostics.py` — provides debug data for HA diagnostics download
+- `button.py` — a "Refresh metadata" button per account
+- `diagnostics.py` — provides debug data for HA diagnostics download (personal data redacted)
+- `statistics.py` — optional backdated hourly statistics import for the Energy Dashboard
 
 Energy Dashboard compatibility comes from sensors declaring `state_class: total`/`device_class: energy` in `sensor.py` — there is no separate `EnergyPlatform` integration file (a prior `energy.py` was removed; it was dead code that also triggered a blocking `import_module` warning at HA startup, since HA auto-imports any `<domain>/energy.py` module regardless of whether it's used).
 
@@ -196,4 +197,4 @@ logger:
     custom_components.red_energy: debug
 ```
 
-The API client logs the full raw `/usage/interval` response at DEBUG level on the first call, useful for diagnosing data mapping issues.
+Users paste these logs into public issues, so never log response bodies or personal data: log a payload's shape with `data_validation.describe_shape()`. Account and consumer numbers are deliberately logged. Address-derived (synthetic) property IDs are replaced by a logging filter (`data_validation.install_log_redaction`); a new module with a logger must be added to `_LOGGING_MODULES`. Don't log `entity_id`s (they're built from the address).

@@ -47,8 +47,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 
 ### Service Calls
 - Manual data refresh
-- Credential updates
-- Data export (JSON/CSV formats)
+- Credential updates (email and password accounts)
 
 ## Setup
 
@@ -58,9 +57,9 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 
 ### Configuration Steps
 
-1. Enter your Red Energy credentials:
-   - **Username**: Your Red Energy account email
-   - **Password**: Your Red Energy account password
+1. Choose how you sign in to Red Energy:
+   - **Email and password**: your Red Energy account email and password
+   - **Google, Apple, Microsoft or emailed code**: sign in through your browser (see README)
 2. All accounts on your login are added automatically, each as its own device - electricity and gas are always both monitored (there's nothing to select per-service)
 3. Afterwards, use the integration's **Configure** option to choose which accounts to monitor, set the polling interval, or enable advanced sensors
 
@@ -68,7 +67,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 
 - **Accounts to Monitor**: Choose which accounts/devices are active, labeled `{account_id} - {Electricity|Gas}`
 - **Polling Intervals**: 15min, 30min (default), 1hour, 2hours, 4hours
-- **Advanced Sensors**: Enable detailed usage analytics
+- **Advanced Sensors**: Enable detailed usage analytics (reload the integration afterwards)
 
 **Note**: Red Energy updates usage data once daily around 3am AEST. Polling intervals control how often the integration checks for updates, but usage data will only change once per day after Red Energy's daily refresh.
 
@@ -82,7 +81,6 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 
 ### For Property Managers  
 - Monitor multiple properties from a single interface
-- Generate automated usage reports
 - Set up cost monitoring and budget alerts
 - Track property-specific usage patterns
 
@@ -93,7 +91,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 ## Documentation
 
 Complete documentation includes:
-- Troubleshooting and debug information in README
+- Troubleshooting, debug logging and what to check before sharing logs or diagnostics in README
 - Developer references for API structure and OAuth2 authentication
 
 ## Support
