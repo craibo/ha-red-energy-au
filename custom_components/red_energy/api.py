@@ -531,7 +531,7 @@ class RedEnergyAPI:
                 raw_data = await response.json()
                 
                 # Shape only: values can hold personal data and users paste
-                # DEBUG logs into public issues (see log_shape).
+                # DEBUG logs into public issues (see describe_shape).
                 _LOGGER.debug(
                     "Usage response for consumer %s, %s to %s: %s",
                     consumer_number, params['fromDate'], params['toDate'], describe_shape(raw_data),

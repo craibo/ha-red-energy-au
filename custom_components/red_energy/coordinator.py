@@ -526,7 +526,7 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
         _LOGGER.info("Refreshing Red Energy metadata (customer and properties)")
         raw_customer_data = await self.api.get_customer_data()
         # Shapes only: these responses hold the customer's name, birth date,
-        # email, phone and address (see log_shape).
+        # email, phone and address (see describe_shape).
         _LOGGER.debug("Customer response: %s", describe_shape(raw_customer_data))
         self._customer_data = validate_customer_data(raw_customer_data)
         _LOGGER.info("Validated customer data")
