@@ -26,6 +26,12 @@ _LOGGER = logging.getLogger(__name__)
 # else in those fields isn't a code, so isn't logged.
 _SAFE_ERROR_CODE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 
+# During sign-in only these mean Okta turned the sign-in down. Anything else
+# (429, 5xx, ...) is a problem reaching Red Energy, not a wrong password.
+_REJECTED_STATUSES = (400, 401, 403)
+# The same, for OAuth "error" values on the authorization redirect.
+_OUTAGE_OAUTH_ERRORS = ("server_error", "temporarily_unavailable")
+
 
 def _safe_error_code(value: Any) -> str:
     if isinstance(value, str) and _SAFE_ERROR_CODE.fullmatch(value):
@@ -114,6 +120,10 @@ class RedEnergyAPI:
         Serialized by a lock: the Okta authorization flow shares this client's
         aiohttp session, so overlapping flows can corrupt Okta's session/cookie
         state and cause the authorization redirect to fail.
+
+        Raises RedEnergyAuthError if the sign-in was rejected, and plain
+        RedEnergyAPIError if it couldn't be completed (outage, network).
+        Tokens already held are only replaced when sign-in succeeds.
         """
         async with self._auth_lock:
             self._clear_auth_cookies()
@@ -157,12 +167,15 @@ class RedEnergyAPI:
             _LOGGER.debug("Red Energy authentication successful - access token acquired, expires: %s", self._token_expires)
             return True
             
-        except RedEnergyAuthError:
-            # Re-raise RedEnergyAuthError as-is (already logged above)
+        except RedEnergyAPIError:
+            # Re-raise as-is (already logged above), including auth errors
             raise
         except Exception as err:
-            _LOGGER.error("Unexpected error during authentication: %s", err, exc_info=True)
-            raise RedEnergyAuthError(f"Authentication failed due to unexpected error: {err}") from err
+            # The type only - no message, traceback or chaining: aiohttp quotes
+            # the request URL, and the authorize URL carries the sessionToken.
+            failure = type(err).__name__
+            _LOGGER.error("Unexpected error during authentication: %s", failure)
+            raise RedEnergyAPIError(f"Could not complete sign-in: {failure}") from None
     
     async def _get_discovery_data(self) -> dict[str, Any]:
         """Get OAuth2 discovery data."""
@@ -198,14 +211,12 @@ class RedEnergyAPI:
             async with self._session.post(self.OKTA_AUTH_URL, json=payload) as response:
                 if response.status != 200:
                     detail = await _describe_error_response(response)
-                    _LOGGER.error(
-                        "Okta authentication failed - HTTP %s: %s. "
-                        "This usually means invalid username/password.",
-                        response.status, detail
-                    )
-                    raise RedEnergyAuthError(
-                        f"Okta authentication failed with HTTP {response.status}: {detail}"
-                    )
+                    message = f"Okta authentication failed with HTTP {response.status}: {detail}"
+                    if response.status not in _REJECTED_STATUSES:
+                        _LOGGER.error("%s. Okta may be unavailable or limiting requests.", message)
+                        raise RedEnergyAPIError(message)
+                    _LOGGER.error("%s. This usually means invalid username/password.", message)
+                    raise RedEnergyAuthError(message)
                 
                 data = await response.json()
                 status = data.get("status")
@@ -273,7 +284,11 @@ class RedEnergyAPI:
                         "Status: %s, %s. This may indicate invalid client_id or session_token.",
                         response.status, await _describe_error_response(response)
                     )
-                    raise RedEnergyAuthError("No redirect location found in authorization response")
+                    error_class = (
+                        RedEnergyAuthError if response.status in _REJECTED_STATUSES
+                        else RedEnergyAPIError
+                    )
+                    raise error_class("No redirect location found in authorization response")
                 
                 # Parse authorization code from redirect URL
                 parsed_url = urlparse(location)
@@ -291,7 +306,11 @@ class RedEnergyAPI:
                         "This may indicate invalid client_id, expired session_token, or OAuth2 configuration issues.",
                         error, sorted(query_params)
                     )
-                    raise RedEnergyAuthError(f"Authorization failed: {error}")
+                    error_class = (
+                        RedEnergyAPIError if error in _OUTAGE_OAUTH_ERRORS
+                        else RedEnergyAuthError
+                    )
+                    raise error_class(f"Authorization failed: {error}")
                 
                 return auth_code
     
@@ -336,20 +355,20 @@ class RedEnergyAPI:
     async def test_credentials(self, username: str, password: str) -> bool:
         """Test if credentials are valid by attempting full authentication.
 
-        Raises RedEnergyAPIError if Red Energy couldn't be reached, so a
-        network problem isn't reported as a wrong password.
+        Raises RedEnergyAPIError if sign-in couldn't be completed, so an
+        outage or network problem isn't reported as a wrong password.
         """
         try:
             _LOGGER.debug("Testing credentials")
             # Perform full authentication to get access token
             return await self.authenticate(username, password)
         except RedEnergyAuthError as err:
-            if isinstance(err.__cause__, (aiohttp.ClientError, TimeoutError)):
-                raise RedEnergyAPIError(f"Could not reach Red Energy: {err}") from err
             _LOGGER.debug("Credential test failed with RedEnergyAuthError: %s", err)
             return False
+        except RedEnergyAPIError:
+            raise
         except Exception as err:
-            _LOGGER.error("Unexpected error during credential test: %s", err, exc_info=True)
+            _LOGGER.error("Unexpected error during credential test: %s", type(err).__name__)
             return False
 
     @property
@@ -380,7 +399,8 @@ class RedEnergyAPI:
             authorization_endpoint = discovery_data["authorization_endpoint"]
         except (aiohttp.ClientError, TimeoutError, KeyError) as err:
             _LOGGER.warning(
-                "Okta discovery unavailable (%s) - using default authorize URL", err
+                "Okta discovery unavailable (%s) - using default authorize URL",
+                type(err).__name__,
             )
             authorization_endpoint = self.AUTHORIZE_URL
         code_verifier = self._generate_code_verifier()
@@ -426,17 +446,21 @@ class RedEnergyAPI:
         """Exchange a pasted callback URL's code for access/refresh tokens."""
         code = self.parse_browser_callback(callback_url, login.state)
         async with self._auth_lock:
-            discovery_data = await self._get_discovery_data()
             try:
-                await self._exchange_code_for_tokens(
-                    discovery_data["token_endpoint"], code, CLIENT_ID, login.code_verifier
-                )
-            except aiohttp.ClientResponseError as err:
-                if err.status in (400, 401):
-                    raise RedEnergyCallbackError(
-                        "Sign-in code was rejected or has expired", "expired"
-                    ) from err
-                raise
+                discovery_data = await self._get_discovery_data()
+                try:
+                    await self._exchange_code_for_tokens(
+                        discovery_data["token_endpoint"], code, CLIENT_ID, login.code_verifier
+                    )
+                except aiohttp.ClientResponseError as err:
+                    if err.status in (400, 401):
+                        raise RedEnergyCallbackError(
+                            "Sign-in code was rejected or has expired", "expired"
+                        ) from None
+                    raise
+            except aiohttp.ClientError as err:
+                # aiohttp's text can quote what was sent or received.
+                raise aiohttp.ClientError(f"Sign-in failed: {type(err).__name__}") from None
         if not self._refresh_token:
             raise RedEnergyAuthError(
                 "Red Energy did not issue a refresh token for this sign-in"
@@ -621,6 +645,15 @@ class RedEnergyAPI:
     
     async def _refresh_access_token(self) -> None:
         """Refresh the access token using refresh token."""
+        try:
+            await self._request_token_refresh()
+        except aiohttp.ClientError as err:
+            # aiohttp's text can quote what was sent or received. Still a
+            # ClientError, so the coordinator retries it as before.
+            raise aiohttp.ClientError(f"Token refresh failed: {type(err).__name__}") from None
+
+    async def _request_token_refresh(self) -> None:
+        """Make the refresh_token grant request."""
         if not self._refresh_token:
             raise RedEnergyAuthError("No refresh token available")
         

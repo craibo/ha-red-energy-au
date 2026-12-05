@@ -169,11 +169,13 @@ async def test_authorize_without_redirect_omits_body(debug_logs):
     session = MagicMock()
     session.get = MagicMock(return_value=FakeResponse(200, text=f"<html>{BODY_SECRET}</html>"))
 
-    with pytest.raises(RedEnergyAuthError) as exc:
+    # Okta already accepted the password, so this isn't an auth rejection.
+    with pytest.raises(RedEnergyAPIError) as exc:
         await RedEnergyAPI(session)._get_authorization_code(
             "https://login.example.com/authorize", "token", "client", "challenge"
         )
 
+    assert type(exc.value) is RedEnergyAPIError
     assert "200" in debug_logs.text
     assert_body_absent(debug_logs, exc.value)
 

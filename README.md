@@ -36,7 +36,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 ### 🔧 **Configuration & Management**
 - **UI-First Setup**: Complete configuration through Home Assistant UI
 - **Flexible Polling**: Configurable update intervals (15min, 30min (default), 1hour, 2hours, 4hours)
-- **Service Calls**: Manual refresh and credential updates
+- **Service Calls**: Manual refresh, credential updates and usage export to JSON or CSV
 - **Energy Dashboard Integration**: Native Home Assistant Energy dashboard support
 
 ## Quick Start
@@ -71,7 +71,7 @@ HACS is now part of Home Assistant core and is called **Marketplace**.
    - **Email and password** — enter your Red Energy account email and password
    - **Google, Apple, Microsoft or emailed code** — for accounts without a password (see [Browser sign-in](#browser-sign-in) below)
 4. All accounts on your Red Energy login are added automatically - electricity and gas are always both monitored (each account is billed as one service, so there's nothing to select)
-5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default). After turning advanced sensors on or off, reload the integration to apply the change. A changed polling interval applies straight away, but currently goes back to 30 minutes when the integration is reloaded or Home Assistant restarts
+5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default). Saving changed options reloads the integration, so they apply straight away.
 
 ⚠️ **Important**: This integration uses the real Red Energy API. You must have valid Red Energy account credentials to use this integration.
 
@@ -151,7 +151,7 @@ Gas and BASIC meters are read manually, so Red Energy has no daily or half-hourl
 One diagnostic sensor per rate on the account's actual plan (e.g. Peak, Off-Peak, Shoulder, Supply, Demand, or tiered gas usage steps), named `Rate {rate description}`. The state is the rate in dollars including GST; unit, excl-GST rate, and step description are exposed as attributes. The number of these sensors depends entirely on the plan's tariff structure.
 
 ### Advanced Sensors (Optional)
-Enabled via the "Advanced Sensors" integration option. **16 sensors for interval electricity accounts, none for gas or BASIC-meter accounts** (they all need daily interval usage, which those meters don't have). This count does **not** include the CL2/TOU Reconstruction sensors described further below, which are conditional and not present on every electricity account.
+Enabled via the "Advanced Sensors" integration option. Turning it off removes these entities (their recorded history stays in Home Assistant); turning it back on recreates them. **16 sensors for interval electricity accounts, none for gas or BASIC-meter accounts** (they all need daily interval usage, which those meters don't have). This count does **not** include the CL2/TOU Reconstruction sensors described further below, which are conditional and not present on every electricity account.
 
 **Statistical Analysis:**
 - Daily Average - Arithmetic mean of the available daily usage records in the *current billing period*. Early in a new billing period this may be based on only a small number of days
@@ -237,6 +237,8 @@ to_date: "2025-10-07"
 
 ## Service Calls
 
+The services are available once Home Assistant has loaded the integration, even if no account could be set up. A call that needs a loaded account then fails with an error.
+
 ### Manual Data Refresh
 ```yaml
 service: red_energy.refresh_data
@@ -245,11 +247,25 @@ data: {}
 
 ### Export Usage Data
 
-`red_energy.export_data` is registered, but it does not currently work: it produces no file or other output, and the call fails on supported Home Assistant versions. Use Home Assistant's history download instead.
+```yaml
+service: red_energy.export_data
+data:
+  format: csv   # json (default) or csv
+  days: 30      # 1-365, default 30
+```
+
+Saves the last `days` days, ending yesterday, to a new file in `red_energy_exports/` in your Home Assistant configuration directory (for example `/config/red_energy_exports/red_energy_usage_20260131_093000_1a2b3c4d.csv`). A notification gives the full path. Fetch the file with the File editor, Studio Code Server, Samba or SSH add-on.
+
+- Interval electricity services get one record per day that Red Energy has published. Gas and BASIC meters have no daily data, so the export holds their latest billed period, if it overlaps the requested days.
+- The file holds consumer numbers, dates, usage and cost figures (`import_cost` is GST-exclusive). It leaves out your name, email, phone, birth date, address, property names and property IDs. Accounts are labelled `account_1`, `account_2`, ...
+- If Red Energy refuses part of the period, the rest is still saved and the notification says so. If Red Energy can't be reached, no file is written and the call fails.
+- The folder and files are readable only by the user Home Assistant runs as. Existing files are never overwritten, and the integration never deletes them. Home Assistant backups include them.
+- Only administrators can call this service. Automations can call it too.
+- Only one export runs at a time; a call made while one is running fails.
 
 ### Update Credentials
 
-For accounts set up with an email and password. The `username` must match the one the integration was set up with. The new password is used until the next reload or restart; it is not saved to the integration's configuration. Accounts that use [Browser sign-in](#browser-sign-in) re-authenticate through the **Re-authenticate** notification instead.
+For accounts set up with an email and password. Use it after changing your Red Energy password. The `username` must be the one the integration was set up with (capitals don't matter).
 
 ```yaml
 service: red_energy.update_credentials
@@ -257,6 +273,12 @@ data:
   username: "your@email.com"
   password: "newpassword"
 ```
+
+- The new password is checked with Red Energy first and saved only if sign-in works. If it is rejected, or Red Energy can't be reached, the call fails and the old credentials stay.
+- Only administrators can call this service. Automations can call it too.
+- Home Assistant itself records service call data at debug level and in automation traces, so don't put a real password in an automation, and leave `homeassistant.core` debug logging off when you run it.
+- Accounts that use [Browser sign-in](#browser-sign-in) re-authenticate through the **Re-authenticate** notification instead.
+- It also works when the integration can't load because the password changed, for example after a restart: the saved entry is updated and reloaded.
 
 ## Energy Dashboard Integration
 
@@ -294,7 +316,10 @@ The daily and current-period sensors are unchanged and can still be used on dash
 
 ## Troubleshooting
 
-**Authentication failures**
+**"Failed to connect to Red Energy" during sign-in**
+- Red Energy's sign-in or data service is unreachable, unavailable or limiting requests. Your password hasn't been rejected; try again later
+
+**"Invalid username or password" / authentication failures**
 - Verify username/password are correct
 - Check for account lockouts on Red Energy website
 - Ensure VPN is disabled during authentication

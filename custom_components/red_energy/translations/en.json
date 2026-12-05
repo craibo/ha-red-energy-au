@@ -27,7 +27,7 @@
     },
     "error": {
       "auth_failed": "Invalid username or password",
-      "cannot_connect": "Failed to connect to Red Energy. Check your internet connection.",
+      "cannot_connect": "Failed to connect to Red Energy. It may be unavailable or limiting requests. Check your internet connection or try again later.",
       "unknown": "Unexpected error occurred",
       "no_accounts": "No Red Energy accounts found for this user",
       "invalid_callback": "That isn't the callback URL from this sign-in. Copy the full location value starting au.com.redenergy://callback?code= after signing in with the link above.",
@@ -36,7 +36,7 @@
     },
     "abort": {
       "already_configured": "Red Energy account is already configured",
-      "cannot_connect": "Failed to connect to Red Energy. Check your internet connection.",
+      "cannot_connect": "Failed to connect to Red Energy. It may be unavailable or limiting requests. Check your internet connection or try again later.",
       "reauth_successful": "Signed in to Red Energy again successfully",
       "wrong_account": "You signed in as a different Red Energy customer than this integration was set up with."
     }

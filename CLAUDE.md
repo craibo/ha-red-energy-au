@@ -69,6 +69,8 @@ Red Energy uses **OAuth2 PKCE via Okta** (redenergy.okta.com). The flow in `api.
 
 **Browser sign-in (issue #103)** — for SSO/email-code users with no password. The org is Okta Identity Engine, but `CLIENT_ID` only allows the `authorization_code` + `refresh_token` grants, so the IDX/interaction-code API is unavailable. Instead `async_create_browser_login()` builds a PKCE authorize URL without a `sessionToken`. The user signs in on the hosted page and pastes the `au.com.redenergy://callback?code=…` URL (taken from the 302 `location` header in the browser's Network tab). `async_complete_browser_login()` exchanges it. These entries store `auth_method: "browser"` + `refresh_token` (no password). Okta rotates the refresh token on every refresh, so the coordinator persists each new one via `set_refresh_token_listener`. It logs in with `authenticate_with_refresh_token()` and raises `ConfigEntryAuthFailed` (→ `async_step_reauth`) only when the token endpoint returns 400/401. Entries without `auth_method` are password entries, so no config migration is needed.
 
+Sign-in errors: `RedEnergyAuthError` means rejected (HTTP 400/401/403, non-`SUCCESS` Okta status, redirect `error=`); a plain `RedEnergyAPIError` means it couldn't be completed (429, 5xx, network, unexpected responses) and must show "cannot connect", never "invalid password". `RedEnergyAuthError` subclasses `RedEnergyAPIError`, so catch it first.
+
 Okta client ID is hardcoded in `const.py`. VPN must be disabled when authenticating.
 
 ### Data Flow
@@ -78,6 +80,8 @@ config_flow.py       → validates credentials, discovers properties, stores con
 coordinator.py       → polls API on schedule (default 30min), caches data in self.data
 sensor.py            → CoordinatorEntity subclasses that read from coordinator.data
 ```
+
+Saving changed options reloads the entry (`OptionsFlowWithReload`). There is deliberately no update listener: rotated refresh tokens are written to `entry.data` and must not reload. The polling interval is read from `entry.options` when the coordinator is created.
 
 **Important**: Red Energy's API only updates usage data once daily (~3am AEST). Polling more frequently than 30 minutes has no benefit.
 
@@ -167,7 +171,8 @@ Production enhancements (not all are wired into the polling path):
 ### Supporting Files
 
 - `data_validation.py` — validates and transforms all API responses before coordinator stores them
-- `services.py` — implements `red_energy.refresh_data`, `red_energy.update_credentials`, `red_energy.export_data`
+- `services.py` — implements `red_energy.refresh_data`, `red_energy.update_credentials`, `red_energy.export_data` (the last two are admin services). `update_credentials` saves a password only after a successful sign-in. Services are registered in `async_setup` and never removed, so handlers must cope with no loaded entry (`hass.data[DOMAIN]` absent)
+- `export.py` — writes `export_data` files (one export at a time) to `<config>/red_energy_exports/` (never `www/`; 0700/0600, no symlinks or overwrites). Fields are allowlisted: no personal data or property IDs in files
 - `button.py` — a "Refresh metadata" button per account
 - `diagnostics.py` — provides debug data for HA diagnostics download (personal data redacted)
 - `statistics.py` — optional backdated hourly statistics import for the Energy Dashboard
@@ -176,9 +181,10 @@ Energy Dashboard compatibility comes from sensors declaring `state_class: total`
 
 ## Testing
 
-Tests use pytest with mocks; no live API calls. Key test infrastructure:
+Tests use pytest; no live API calls. Most use mocks, but a MagicMock `hass` accepts attributes that don't exist, so test anything that calls Home Assistant APIs with the `real_hass` fixture. Key test infrastructure:
 
 - `tests/conftest.py` — shared fixtures
+- `tests/real_hass.py` — a real Home Assistant instance (`real_hass`) with the Red Energy API faked (`red_energy`)
 - `tests/test_mocks.py` — mock API responses and fake property/usage data
 
 When adding sensors, update both `sensor.py` and the corresponding sensor tests. When changing API response handling, update `data_validation.py` and `test_data_validation_errors.py`.

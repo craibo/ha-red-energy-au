@@ -139,12 +139,14 @@ async def test_options_account_labels_show_address_and_account_number():
 
 
 @pytest.mark.asyncio
-async def test_options_submit_adds_new_account_and_reloads():
-    """Selecting the new account in options must persist it and trigger a reload."""
+async def test_options_submit_adds_new_account():
+    """Selecting the new account in options must persist it.
+
+    The reload that follows is Home Assistant's (see test_options_reload.py).
+    """
     entry = _make_config_entry()
     hass = _make_hass(entry)
     hass.config_entries.async_update_entry = MagicMock()
-    hass.config_entries.async_reload = AsyncMock()
 
     flow = RedEnergyOptionsFlowHandler()
     flow.hass = hass
@@ -162,7 +164,6 @@ async def test_options_submit_adds_new_account_and_reloads():
     hass.config_entries.async_update_entry.assert_called_once()
     _, kwargs = hass.config_entries.async_update_entry.call_args
     assert kwargs["data"][DATA_SELECTED_ACCOUNTS] == ["1000001", "2000002"]
-    hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
 
 
 @pytest.mark.asyncio
@@ -224,8 +225,7 @@ async def test_options_submit_does_not_crash_when_coordinator_not_loaded():
     """Submitting options must not crash if the integration failed to set up.
 
     If setup failed (e.g. mid auth race) hass.data[DOMAIN] never gets
-    populated. The options form must still save without raising KeyError -
-    the polling-interval live-update is simply skipped in that case.
+    populated. The options form must still save without raising KeyError.
     """
     entry = _make_config_entry()
     hass = MagicMock()

@@ -257,8 +257,9 @@ async def async_setup_entry(
         # HA doesn't auto-purge merely-unavailable entities, and the device
         # itself is untouched so device-based orphan cleanup won't catch them.
         current_unique_ids = {entity.unique_id for entity in entities}
+        # Sensors only: the button platform's entities are on this entry too.
         for entity in er.async_entries_for_config_entry(entity_registry, config_entry.entry_id):
-            if entity.unique_id not in current_unique_ids:
+            if entity.domain == "sensor" and entity.unique_id not in current_unique_ids:
                 _LOGGER.info(
                     "Removing stale entity no longer produced by current configuration: %s",
                     entity.unique_id,

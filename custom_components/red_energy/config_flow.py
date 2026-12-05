@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import timedelta
 from typing import Any
 
 import aiohttp
@@ -24,6 +23,7 @@ from .api import (
     RedEnergyCallbackError,
 )
 from .config_migration import CURRENT_CONFIG_VERSION
+from .coordinator import resolve_scan_interval_key
 from .data_validation import (
     build_property_display_name,
     describe_shape,
@@ -47,7 +47,6 @@ from .const import (
     DATA_ACCOUNTS,
     DATA_CUSTOMER_DATA,
     DATA_SELECTED_ACCOUNTS,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     ERROR_AUTH_FAILED,
     ERROR_BROWSER_SIGN_IN_FAILED,
@@ -162,6 +161,10 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
             err
         )
         raise CannotConnect from err
+    except (aiohttp.ClientError, TimeoutError) as err:
+        # Sign-in worked but the account data couldn't be fetched.
+        _LOGGER.error("Could not fetch the Red Energy account: %s", type(err).__name__)
+        raise CannotConnect from err
     except Exception as err:
         _LOGGER.exception(
             "Unexpected error during Red Energy validation: %s. "
@@ -241,7 +244,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 self._browser_login = await api.async_create_browser_login()
             except (aiohttp.ClientError, TimeoutError, RedEnergyAPIError) as err:
-                _LOGGER.error("Could not start Red Energy browser sign-in: %s", err)
+                _LOGGER.error("Could not start Red Energy browser sign-in: %s", type(err).__name__)
                 return self.async_abort(reason=ERROR_CANNOT_CONNECT)
 
         if user_input is not None:
@@ -260,10 +263,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except NoAccounts:
                 errors["base"] = ERROR_NO_ACCOUNTS
             except (RedEnergyAPIError, DataValidationError, aiohttp.ClientError, TimeoutError) as err:
-                _LOGGER.error("Red Energy browser sign-in could not connect: %s", err)
+                _LOGGER.error("Red Energy browser sign-in could not connect: %s", type(err).__name__)
                 errors["base"] = ERROR_CANNOT_CONNECT
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Unexpected error during Red Energy browser sign-in")
+            except Exception as err:  # noqa: BLE001
+                # No traceback: its message could quote the sign-in exchange.
+                _LOGGER.error(
+                    "Unexpected error during Red Energy browser sign-in: %s", type(err).__name__
+                )
                 errors["base"] = ERROR_UNKNOWN
             else:
                 unique_id = _browser_unique_id(info[DATA_CUSTOMER_DATA])
@@ -346,8 +352,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return RedEnergyOptionsFlowHandler()
 
 
-class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
-    """Red Energy config flow options handler."""
+class RedEnergyOptionsFlowHandler(config_entries.OptionsFlowWithReload):
+    """Red Energy config flow options handler.
+
+    Saving changed options reloads the entry. Don't add an update listener
+    instead: the coordinator writes rotated refresh tokens to the entry data,
+    which must not trigger a reload.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -400,39 +411,15 @@ class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
                         "services": [SERVICE_TYPE_ELECTRICITY, SERVICE_TYPE_GAS],
                     },
                 )
-                await self.hass.config_entries.async_reload(entry.entry_id)
-
-            # Update coordinator polling interval if changed. The coordinator
-            # may not be available (e.g. setup failed or is still retrying),
-            # in which case there's nothing running to update live - the
-            # entry data change above still applies on the next successful
-            # setup, so this must degrade gracefully rather than crash the
-            # options form.
-            coordinator = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("coordinator")
-
-            if coordinator is not None:
-                new_interval_key = user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-                # Convert string key to seconds value
-                if isinstance(new_interval_key, str):
-                    new_interval_seconds = SCAN_INTERVAL_OPTIONS.get(new_interval_key, DEFAULT_SCAN_INTERVAL)
-                else:
-                    new_interval_seconds = new_interval_key
-
-                if new_interval_seconds != coordinator.update_interval.total_seconds():
-                    coordinator.update_interval = timedelta(seconds=new_interval_seconds)
-                    _LOGGER.info("Updated polling interval to %d seconds", new_interval_seconds)
-            else:
-                _LOGGER.warning(
-                    "Coordinator not available for entry %s - options saved, "
-                    "polling interval will apply on next successful setup",
-                    entry.entry_id,
-                )
+                # OptionsFlowWithReload only reloads when the options change.
+                if user_input == dict(entry.options):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
             return self.async_create_entry(title="", data=user_input)
 
         # Get current configuration
         current_options = entry.options
-        current_scan_interval = current_options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        current_scan_interval = resolve_scan_interval_key(current_options.get(CONF_SCAN_INTERVAL))
         current_advanced_sensors = current_options.get(CONF_ENABLE_ADVANCED_SENSORS, False)
         current_import_statistics = current_options.get(CONF_IMPORT_STATISTICS, DEFAULT_IMPORT_STATISTICS)
 
@@ -465,13 +452,7 @@ class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Required(CONF_IMPORT_STATISTICS, default=current_import_statistics): bool,
         })
 
-        # Convert current_scan_interval to minutes for display
-        if isinstance(current_scan_interval, str):
-            current_scan_interval_seconds = SCAN_INTERVAL_OPTIONS.get(current_scan_interval, DEFAULT_SCAN_INTERVAL)
-        else:
-            current_scan_interval_seconds = current_scan_interval
-
-        current_interval_minutes = current_scan_interval_seconds // 60
+        current_interval_minutes = SCAN_INTERVAL_OPTIONS[current_scan_interval] // 60
 
         return self.async_show_form(
             step_id="init",

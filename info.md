@@ -47,7 +47,8 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 
 ### Service Calls
 - Manual data refresh
-- Credential updates (email and password accounts)
+- Credential updates (email and password accounts, administrators): the new password is checked, then saved
+- Usage export to a JSON or CSV file in the configuration directory (administrators)
 
 ## Setup
 
@@ -67,7 +68,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 
 - **Accounts to Monitor**: Choose which accounts/devices are active, labeled `{account_id} - {Electricity|Gas}`
 - **Polling Intervals**: 15min, 30min (default), 1hour, 2hours, 4hours
-- **Advanced Sensors**: Enable detailed usage analytics (reload the integration afterwards)
+- **Advanced Sensors**: Enable detailed usage analytics
 
 **Note**: Red Energy updates usage data once daily around 3am AEST. Polling intervals control how often the integration checks for updates, but usage data will only change once per day after Red Energy's daily refresh.
 

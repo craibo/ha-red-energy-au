@@ -31,3 +31,6 @@ async def hass():
         mp.setattr(er, "async_get", lambda h: entity_registry_instance)
         yield hass_instance
 
+
+# Real Home Assistant fixtures (real_hass, red_energy).
+from tests.real_hass import real_hass, red_energy  # noqa: E402,F401

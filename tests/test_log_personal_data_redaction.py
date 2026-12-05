@@ -197,7 +197,7 @@ async def test_credential_test_error_does_not_log_username(debug_logs):
 
     assert await api.test_credentials(FAKE_EMAIL, "pw") is False
 
-    assert "boom" in debug_logs.text, "positive control: the error is still logged"
+    assert "RuntimeError" in debug_logs.text, "positive control: the error is still logged"
     assert_no_personal_data(debug_logs)
 
 

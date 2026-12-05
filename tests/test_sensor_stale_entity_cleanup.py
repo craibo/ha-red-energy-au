@@ -38,6 +38,7 @@ def _coordinator_for_single_account():
 def _registry_entry(entity_id, unique_id):
     entry = MagicMock()
     entry.entity_id = entity_id
+    entry.domain = entity_id.split(".")[0]
     entry.unique_id = unique_id
     entry.platform = DOMAIN
     return entry

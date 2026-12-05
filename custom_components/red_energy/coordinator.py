@@ -33,10 +33,12 @@ from .const import (
     BILLED_USAGE_LOOKBACK_DAYS,
     CONF_IMPORT_STATISTICS,
     CONF_REFRESH_TOKEN,
+    CONF_SCAN_INTERVAL,
     DEFAULT_IMPORT_STATISTICS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     GST_MULTIPLIER,
+    SCAN_INTERVAL_OPTIONS,
     SERVICE_TYPE_GAS,
     STATISTICS_BACKFILL_DAYS,
     UPDATE_RETRY_ATTEMPTS,
@@ -46,6 +48,24 @@ from .const import (
 import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def resolve_scan_interval_key(value: Any) -> str:
+    """Return the SCAN_INTERVAL_OPTIONS key for a stored polling interval.
+
+    The options flow stores the key ("1hour"); the number of seconds is also
+    accepted. Anything else, including intervals no longer offered, gets the
+    default.
+    """
+    default_key = None
+    for key, seconds in SCAN_INTERVAL_OPTIONS.items():
+        if value == key or (value == seconds and not isinstance(value, bool)):
+            return key
+        if seconds == DEFAULT_SCAN_INTERVAL:
+            default_key = key
+    if value is not None:
+        _LOGGER.warning("Unsupported polling interval %r, using %s", value, default_key)
+    return default_key
 
 
 def service_has_interval_usage(service: dict[str, Any]) -> bool:
@@ -98,12 +118,15 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
         self._customer_data: dict[str, Any] | None = None
         self._properties: list[dict[str, Any]] = []
 
+        options = config_entry.options if config_entry is not None else {}
+        scan_interval_key = resolve_scan_interval_key(options.get(CONF_SCAN_INTERVAL))
+
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
+            update_interval=timedelta(seconds=SCAN_INTERVAL_OPTIONS[scan_interval_key]),
         )
 
     def _get_billing_period_start(self, service: dict[str, Any], end_date: datetime | None = None) -> datetime:
@@ -738,35 +761,16 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
         """Get error recovery statistics."""
         return self._error_recovery.get_error_statistics()
 
-    async def async_refresh_credentials(
-        self, username: str, password: str
-    ) -> bool:
-        """Refresh credentials and test authentication."""
-        try:
-            # Update credentials
-            self.username = username
-            self.password = password
-            
-            # Clear cached auth token to force re-authentication
-            self.api._access_token = None
-            self.api._refresh_token = None
-            self.api._token_expires = None
-            
-            # Test new credentials
-            success = await self.api.authenticate(username, password)
-            if success:
-                # Clear cached data to force refresh
-                self._customer_data = None
-                self._properties = []
-                
-                # Trigger data refresh
-                await self.async_refresh()
-                
-            return success
-            
-        except Exception as err:
-            _LOGGER.error("Failed to refresh credentials: %s", err)
-            return False
+    async def async_refresh_credentials(self, username: str, password: str) -> None:
+        """Sign in with new credentials, and adopt them only if that works.
+
+        The API client keeps its current tokens until a sign-in succeeds, so
+        they are not cleared first. Raises RedEnergyAuthError if rejected, or
+        RedEnergyAPIError if sign-in couldn't be completed.
+        """
+        await self.api.authenticate(username, password)
+        self.username = username
+        self.password = password
 
     async def async_update_account_selection(
         self, selected_accounts: list[str], services: list[str]
