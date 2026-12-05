@@ -25,7 +25,9 @@ update_credentials:
 
 export_data:
   name: Export data
-  description: Export Red Energy usage data in JSON or CSV format.
+  description: >-
+    Save daily usage to a new file in the red_energy_exports folder of the Home
+    Assistant configuration directory. Administrators only.
   fields:
     format:
       name: Export format
@@ -38,7 +40,7 @@ export_data:
             - "csv"
     days:
       name: Days
-      description: Number of days of data to export (1-365).
+      description: Number of days to export, ending yesterday (1-365).
       default: 30
       selector:
         number:

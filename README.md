@@ -36,7 +36,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 ### 🔧 **Configuration & Management**
 - **UI-First Setup**: Complete configuration through Home Assistant UI
 - **Flexible Polling**: Configurable update intervals (15min, 30min (default), 1hour, 2hours, 4hours)
-- **Service Calls**: Manual refresh and credential updates
+- **Service Calls**: Manual refresh, credential updates and usage export to JSON or CSV
 - **Energy Dashboard Integration**: Native Home Assistant Energy dashboard support
 
 ## Quick Start
@@ -245,7 +245,20 @@ data: {}
 
 ### Export Usage Data
 
-`red_energy.export_data` is registered, but it does not currently work: it produces no file or other output, and the call fails on supported Home Assistant versions. Use Home Assistant's history download instead.
+```yaml
+service: red_energy.export_data
+data:
+  format: csv   # json (default) or csv
+  days: 30      # 1-365, default 30
+```
+
+Saves the last `days` days, ending yesterday, to a new file in `red_energy_exports/` in your Home Assistant configuration directory (for example `/config/red_energy_exports/red_energy_usage_20260131_093000_1a2b3c4d.csv`). A notification gives the full path. Fetch the file with the File editor, Studio Code Server, Samba or SSH add-on.
+
+- Interval electricity services get one record per day that Red Energy has published. Gas and BASIC meters have no daily data, so the export holds their latest billed period, if it overlaps the requested days.
+- The file holds consumer numbers, dates, usage and cost figures (`import_cost` is GST-exclusive). It leaves out your name, email, phone, birth date, address, property names and property IDs. Accounts are labelled `account_1`, `account_2`, ...
+- If Red Energy refuses part of the period, the rest is still saved and the notification says so. If Red Energy can't be reached, no file is written and the call fails.
+- The folder and files are readable only by the user Home Assistant runs as. Existing files are never overwritten, and the integration never deletes them. Home Assistant backups include them.
+- Only administrators can call this service. Automations can call it too.
 
 ### Update Credentials
 

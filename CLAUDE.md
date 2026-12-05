@@ -167,7 +167,8 @@ Production enhancements (not all are wired into the polling path):
 ### Supporting Files
 
 - `data_validation.py` — validates and transforms all API responses before coordinator stores them
-- `services.py` — implements `red_energy.refresh_data`, `red_energy.update_credentials`, `red_energy.export_data`
+- `services.py` — implements `red_energy.refresh_data`, `red_energy.update_credentials`, `red_energy.export_data` (`export_data` is an admin service)
+- `export.py` — writes `export_data` files to `<config>/red_energy_exports/` (never `www/`; 0700/0600, no symlinks or overwrites). Fields are allowlisted: no personal data or property IDs in files
 - `button.py` — a "Refresh metadata" button per account
 - `diagnostics.py` — provides debug data for HA diagnostics download (personal data redacted)
 - `statistics.py` — optional backdated hourly statistics import for the Energy Dashboard
@@ -176,9 +177,10 @@ Energy Dashboard compatibility comes from sensors declaring `state_class: total`
 
 ## Testing
 
-Tests use pytest with mocks; no live API calls. Key test infrastructure:
+Tests use pytest; no live API calls. Most use mocks, but a MagicMock `hass` accepts attributes that don't exist, so test anything that calls Home Assistant APIs with the `real_hass` fixture. Key test infrastructure:
 
 - `tests/conftest.py` — shared fixtures
+- `tests/real_hass.py` — a real Home Assistant instance (`real_hass`) with the Red Energy API faked (`red_energy`)
 - `tests/test_mocks.py` — mock API responses and fake property/usage data
 
 When adding sensors, update both `sensor.py` and the corresponding sensor tests. When changing API response handling, update `data_validation.py` and `test_data_validation_errors.py`.
