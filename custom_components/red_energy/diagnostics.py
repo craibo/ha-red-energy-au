@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
@@ -12,6 +13,33 @@ from .coordinator import RedEnergyDataCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
+# Diagnostics get attached to public GitHub issues. Nothing here may carry the
+# customer's name, email, phone, address, account/consumer numbers or tokens -
+# including in dict keys and error text. Property IDs are built from account
+# numbers (or, failing that, the address), so they're replaced by aliases.
+
+
+def _account_aliases(entry_data: dict[str, Any], data: dict[str, Any] | None) -> dict[str, str]:
+    """Map each known property ID to a stable alias (account_1, account_2...)."""
+    data = data or {}
+    property_ids = [
+        *entry_data.get("selected_accounts", []),
+        *(prop.get("id") for prop in data.get("properties", [])),
+        *data.get("usage_data", {}),
+    ]
+    unique_ids = dict.fromkeys(str(property_id) for property_id in property_ids)
+    return {property_id: f"account_{index}" for index, property_id in enumerate(unique_ids, 1)}
+
+
+def _describe_error(error: BaseException | None) -> str | None:
+    """Exception class names along the cause chain - never the message text,
+    which can quote account numbers, IDs or response bodies."""
+    names: list[str] = []
+    while error is not None and len(names) < 5:
+        names.append(type(error).__name__)
+        error = error.__cause__
+    return " <- ".join(names) or None
+
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
@@ -19,19 +47,22 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry."""
     entry_data = hass.data[DOMAIN][entry.entry_id]
     coordinator: RedEnergyDataCoordinator = entry_data["coordinator"]
+    aliases = _account_aliases(entry_data, coordinator.data)
     
     # Basic integration info
     diagnostics = {
         "integration_info": {
             "entry_id": entry.entry_id,
-            "title": entry.title,
+            "title": REDACTED,  # the customer's name
             "version": entry.version,
-            "selected_accounts": entry_data.get("selected_accounts", []),
+            "selected_accounts": [
+                aliases[str(account)] for account in entry_data.get("selected_accounts", [])
+            ],
             "services": entry_data.get("services", []),
         },
         "coordinator_info": {
             "last_update_success": coordinator.last_update_success,
-            "last_exception": str(coordinator.last_exception) if coordinator.last_exception else None,
+            "last_exception": _describe_error(coordinator.last_exception),
             "update_interval": str(coordinator.update_interval),
             "data_available": coordinator.data is not None,
         },
@@ -51,8 +82,8 @@ async def async_get_config_entry_diagnostics(
         diagnostics["properties"] = []
         for prop in properties:
             diagnostics["properties"].append({
-                "id": prop.get("id"),
-                "name": prop.get("name"),
+                "id": aliases[str(prop.get("id"))],
+                "name": REDACTED,  # the street address
                 "services_count": len(prop.get("services", [])),
                 "services": [
                     {
@@ -81,7 +112,7 @@ async def async_get_config_entry_diagnostics(
                     "to_date": usage_info.get("to_date"),
                     "last_updated": service_data.get("last_updated"),
                 }
-            diagnostics["usage_summary"][prop_id] = services_summary
+            diagnostics["usage_summary"][aliases[str(prop_id)]] = services_summary
     
     # Add API info
     api_info = {
@@ -102,13 +133,11 @@ def _sanitize_customer_data(customer_data: dict[str, Any]) -> dict[str, Any]:
     sanitized = {
         "id_length": len(customer_data.get("id", "")),
         "name_length": len(customer_data.get("name", "")),
-        "email_domain": customer_data.get("email", "").split("@")[-1] if "@" in customer_data.get("email", "") else "",
+        "has_email": "@" in customer_data.get("email", ""),
     }
     
     if "phone" in customer_data:
-        phone = customer_data["phone"]
-        sanitized["phone_length"] = len(phone)
-        sanitized["phone_prefix"] = phone[:3] if len(phone) >= 3 else ""
+        sanitized["phone_length"] = len(customer_data["phone"])
     
     return sanitized
 
@@ -136,15 +165,16 @@ async def async_get_device_diagnostics(
     # Get property-specific data
     property_data = coordinator.get_property_data(device_id)
     if not property_data:
-        return {"error": f"No data available for property {device_id}"}
+        return {"error": "No data available for this property"}
+    alias = _account_aliases(entry_data, coordinator.data).get(device_id, REDACTED)
     
     diagnostics = {
         "device_info": {
-            "property_id": device_id,
-            "device_identifier": device_id,
+            "property_id": alias,
+            "device_identifier": alias,
         },
         "property_data": {
-            "name": property_data.get("property", {}).get("name"),
+            "name": REDACTED,  # the street address
             "services": list(property_data.get("services", {}).keys()),
         },
         "services_data": {},

@@ -50,7 +50,7 @@ async def async_setup_entry(
         red_energy_entities = [entity for entity in entity_registry.entities.values() if entity.platform == DOMAIN]
         _LOGGER.debug("Found %d Red Energy entities in entity registry after button registration: %s", 
                      len(red_energy_entities), 
-                     [entity.entity_id for entity in red_energy_entities[:10]])  # Show first 10
+                     [entity.unique_id for entity in red_energy_entities[:10]])  # Not entity_ids: they hold the address
         
     except Exception as err:
         _LOGGER.error("Failed to register button entities with Home Assistant: %s", err, exc_info=True)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any
 
@@ -33,6 +34,82 @@ def describe_shape(value: Any) -> str:
         inner = _keys(first) if isinstance(first, dict) else type(first).__name__
         return f"list[{len(value)}] of {inner}"
     return type(value).__name__
+
+
+# The other thing logs must not carry: when the API returns no property number,
+# the property ID is built from the street address (validate_single_property).
+# That ID is stored and is part of unique_ids and device identifiers, so it
+# can't change. It is also logged in many places - alone, in ID lists, inside
+# unique_ids, in exception text and tracebacks - so it is replaced as each
+# record is logged rather than at every call site.
+SYNTHETIC_ID_PREFIX = "property_"
+
+# Modules that log. A logger's filters don't apply to its children, so each
+# needs the filter itself (a test checks this list is complete).
+_LOGGING_MODULES = (
+    "api",
+    "button",
+    "config_flow",
+    "config_migration",
+    "coordinator",
+    "data_validation",
+    "device_manager",
+    "diagnostics",
+    "error_recovery",
+    "performance",
+    "sensor",
+    "services",
+    "state_manager",
+    "statistics",
+)
+
+# synthetic ID -> what to log instead (numbered so accounts stay distinct)
+_aliases: dict[str, str] = {}
+
+
+def register_property_id(property_id: object) -> None:
+    """Hide this property ID from future log records, if it is a synthetic one."""
+    text = str(property_id)
+    if text.startswith(SYNTHETIC_ID_PREFIX) and text not in _aliases:
+        _aliases[text] = f"synthetic_account_{len(_aliases) + 1}"
+
+
+def redact(text: str) -> str:
+    """Replace every registered synthetic ID in text with its alias."""
+    if not _aliases:
+        return text
+    # Longest first, in one pass, so one ID that starts another can't split it.
+    pattern = "|".join(re.escape(known) for known in sorted(_aliases, key=len, reverse=True))
+    return re.sub(pattern, lambda match: _aliases[match.group()], text)
+
+
+class _SyntheticIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not _aliases:
+            return True
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - let logging report the bad call
+            return True
+        redacted = redact(message)
+        if record.exc_info:
+            traceback = logging.Formatter().formatException(record.exc_info)
+            if redact(traceback) != traceback:
+                # Handlers format exc_info themselves, so swap it for clean text.
+                redacted = f"{redacted}\n{redact(traceback)}"
+                record.exc_info = record.exc_text = None
+        if redacted != message:
+            record.msg, record.args = redacted, None
+        return True
+
+
+SYNTHETIC_ID_FILTER = _SyntheticIdFilter()
+
+
+def install_log_redaction(package: str) -> None:
+    """Attach the filter to the integration's loggers."""
+    for name in (package, *(f"{package}.{module}" for module in _LOGGING_MODULES)):
+        logging.getLogger(name).addFilter(SYNTHETIC_ID_FILTER)
 
 
 class DataValidationError(Exception):
@@ -153,6 +230,7 @@ def validate_single_property(data: dict[str, Any]) -> dict[str, Any]:
         else:
             property_id = f"property_{hash(str(data)) % 100000}"
         
+        register_property_id(property_id)
         _LOGGER.info("No property ID found in API response, generated a synthetic ID")
     
     # Get property name - try various fields

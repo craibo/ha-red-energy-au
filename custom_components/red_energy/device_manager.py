@@ -155,7 +155,8 @@ class RedEnergyDeviceManager:
         # Find orphaned entities
         for entity in entities:
             if entity.device_id and entity.device_id not in device_ids:
-                _LOGGER.info("Removing orphaned entity: %s", entity.entity_id)
+                # unique_id, not entity_id: that is built from the address.
+                _LOGGER.info("Removing orphaned entity: %s", entity.unique_id)
                 self._entity_registry.async_remove(entity.entity_id)
                 cleaned_count += 1
         

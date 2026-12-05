@@ -465,8 +465,8 @@ class RedEnergyConfigMigrator:
                         entity.entity_id, new_unique_id=new_unique_id
                     )
                     _LOGGER.info(
-                        "Migrated entity %s unique_id from %s to %s",
-                        entity.entity_id, entity.unique_id, new_unique_id
+                        "Migrated entity unique_id from %s to %s",
+                        entity.unique_id, new_unique_id
                     )
                     renamed_count += 1
                     break
@@ -563,8 +563,8 @@ class RedEnergyConfigMigrator:
                             entity.entity_id, new_unique_id=new_unique_id
                         )
                         _LOGGER.info(
-                            "Migrated entity %s unique_id from %s to %s",
-                            entity.entity_id, entity.unique_id, new_unique_id
+                            "Migrated entity unique_id from %s to %s",
+                            entity.unique_id, new_unique_id
                         )
 
                 device_registry.async_update_device(

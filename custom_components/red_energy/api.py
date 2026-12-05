@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import string
 import uuid
@@ -20,6 +21,31 @@ from .const import API_TIMEOUT, CLIENT_ID
 from .data_validation import describe_shape
 
 _LOGGER = logging.getLogger(__name__)
+
+# Okta errorCode ("E0000004") / OAuth error ("invalid_grant") values. Anything
+# else in those fields isn't a code, so isn't logged.
+_SAFE_ERROR_CODE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+
+
+def _safe_error_code(value: Any) -> str:
+    if isinstance(value, str) and _SAFE_ERROR_CODE.fullmatch(value):
+        return value
+    return "unknown"
+
+
+async def _describe_error_response(response: aiohttp.ClientResponse) -> str:
+    """Describe a sign-in error response without quoting it: error bodies can
+    echo the username back, and users paste logs into public issues."""
+    try:
+        body = await response.json(content_type=None)
+    except Exception:  # noqa: BLE001 - HTML outage page, empty body, etc.
+        try:
+            return f"non-JSON body of {len(await response.text())} chars"
+        except Exception:  # noqa: BLE001
+            return "unreadable body"
+    code = (body.get("errorCode") or body.get("error")) if isinstance(body, dict) else None
+    return f"error code {_safe_error_code(code)}, {describe_shape(body)}"
+
 
 class RedEnergyAPIError(Exception):
     """Base Red Energy API exception."""
@@ -171,23 +197,15 @@ class RedEnergyAPI:
         async with asyncio.timeout(API_TIMEOUT):
             async with self._session.post(self.OKTA_AUTH_URL, json=payload) as response:
                 if response.status != 200:
-                    try:
-                        error_data = await response.json()
-                        error_msg = error_data.get("errorSummary", "Authentication failed")
-                        error_code = error_data.get("errorCode", "Unknown")
-                        _LOGGER.error(
-                            "Okta authentication failed - HTTP %s: %s (Code: %s). "
-                            "This usually means invalid username/password. Full error: %s",
-                            response.status, error_msg, error_code, error_data
-                        )
-                        raise RedEnergyAuthError(f"Okta authentication failed: {error_msg} (Code: {error_code})")
-                    except Exception as parse_err:
-                        response_text = await response.text()
-                        _LOGGER.error(
-                            "Okta authentication failed - HTTP %s. Unable to parse error response: %s. Raw response: %s",
-                            response.status, parse_err, response_text[:500]
-                        )
-                        raise RedEnergyAuthError(f"Okta authentication failed with HTTP {response.status}")
+                    detail = await _describe_error_response(response)
+                    _LOGGER.error(
+                        "Okta authentication failed - HTTP %s: %s. "
+                        "This usually means invalid username/password.",
+                        response.status, detail
+                    )
+                    raise RedEnergyAuthError(
+                        f"Okta authentication failed with HTTP {response.status}: {detail}"
+                    )
                 
                 data = await response.json()
                 status = data.get("status")
@@ -250,11 +268,10 @@ class RedEnergyAPI:
                 
                 location = response.headers.get("Location", "")
                 if not location:
-                    response_text = await response.text()
                     _LOGGER.error(
                         "No redirect location found in authorization response. "
-                        "Status: %s, Response: %s. This may indicate invalid client_id or session_token.",
-                        response.status, response_text[:500]
+                        "Status: %s, %s. This may indicate invalid client_id or session_token.",
+                        response.status, await _describe_error_response(response)
                     )
                     raise RedEnergyAuthError("No redirect location found in authorization response")
                 
@@ -268,14 +285,13 @@ class RedEnergyAPI:
                 )
                 
                 if not auth_code:
-                    error = query_params.get("error", ["Unknown error"])[0]
-                    error_description = query_params.get("error_description", [""])[0]
+                    error = _safe_error_code(query_params.get("error", [None])[0])
                     _LOGGER.error(
-                        "Authorization failed - Error: %s, Description: %s, Params: %s. "
+                        "Authorization failed - Error: %s, Params: %s. "
                         "This may indicate invalid client_id, expired session_token, or OAuth2 configuration issues.",
-                        error, error_description, sorted(query_params)
+                        error, sorted(query_params)
                     )
-                    raise RedEnergyAuthError(f"Authorization failed: {error} - {error_description}")
+                    raise RedEnergyAuthError(f"Authorization failed: {error}")
                 
                 return auth_code
     
@@ -302,19 +318,11 @@ class RedEnergyAPI:
                 headers={'Content-Type': 'application/x-www-form-urlencoded'}
             ) as response:
                 if response.status != 200:
-                    try:
-                        error_data = await response.json()
-                        _LOGGER.error(
-                            "Token exchange failed - HTTP %s: %s. Full error: %s. "
-                            "This may indicate invalid authorization code, client_id, or code_verifier.",
-                            response.status, error_data.get('error_description', 'Unknown error'), error_data
-                        )
-                    except Exception:
-                        response_text = await response.text()
-                        _LOGGER.error(
-                            "Token exchange failed - HTTP %s. Raw response: %s",
-                            response.status, response_text[:500]
-                        )
+                    _LOGGER.error(
+                        "Token exchange failed - HTTP %s: %s. "
+                        "This may indicate invalid authorization code, client_id, or code_verifier.",
+                        response.status, await _describe_error_response(response)
+                    )
                     response.raise_for_status()
                 
                 tokens = await response.json()
@@ -326,12 +334,18 @@ class RedEnergyAPI:
                 self._token_expires = datetime.now() + timedelta(seconds=expires_in)
     
     async def test_credentials(self, username: str, password: str) -> bool:
-        """Test if credentials are valid by attempting full authentication."""
+        """Test if credentials are valid by attempting full authentication.
+
+        Raises RedEnergyAPIError if Red Energy couldn't be reached, so a
+        network problem isn't reported as a wrong password.
+        """
         try:
             _LOGGER.debug("Testing credentials")
             # Perform full authentication to get access token
             return await self.authenticate(username, password)
         except RedEnergyAuthError as err:
+            if isinstance(err.__cause__, (aiohttp.ClientError, TimeoutError)):
+                raise RedEnergyAPIError(f"Could not reach Red Energy: {err}") from err
             _LOGGER.debug("Credential test failed with RedEnergyAuthError: %s", err)
             return False
         except Exception as err:
@@ -397,9 +411,7 @@ class RedEnergyAPI:
             )
         params = parse_qs(urlparse(text).query)
         if "error" in params:
-            error = params["error"][0]
-            description = params.get("error_description", [""])[0]
-            raise RedEnergyAuthError(f"Sign-in failed: {error} - {description}")
+            raise RedEnergyAuthError(f"Sign-in failed: {_safe_error_code(params['error'][0])}")
         code = params.get("code", [None])[0]
         state = params.get("state", [None])[0]
         if not code:
@@ -525,7 +537,7 @@ class RedEnergyAPI:
                 raw_data = await response.json()
                 
                 # Shape only: values can hold personal data and users paste
-                # DEBUG logs into public issues (see log_shape).
+                # DEBUG logs into public issues (see describe_shape).
                 _LOGGER.debug(
                     "Usage response for consumer %s, %s to %s: %s",
                     consumer_number, params['fromDate'], params['toDate'], describe_shape(raw_data),
@@ -629,18 +641,17 @@ class RedEnergyAPI:
                 headers={'Content-Type': 'application/x-www-form-urlencoded'}
             ) as response:
                 if response.status != 200:
-                    try:
-                        error_data = await response.json(content_type=None)
-                    except (aiohttp.ContentTypeError, ValueError):
-                        error_data = {"raw": (await response.text())[:500]}
+                    detail = await _describe_error_response(response)
                     # 400/401 mean Okta rejected the refresh token itself
                     # (expired/revoked) - only re-sign-in fixes that. Anything
                     # else (5xx, HTML outage page) is transient and must not
                     # force browser sign-in users through reauth.
                     if response.status in (400, 401):
-                        raise RedEnergyAuthError(f"Token refresh rejected: {error_data}")
+                        raise RedEnergyAuthError(
+                            f"Token refresh rejected with HTTP {response.status}: {detail}"
+                        )
                     raise RedEnergyAPIError(
-                        f"Token refresh failed with HTTP {response.status}: {error_data}"
+                        f"Token refresh failed with HTTP {response.status}: {detail}"
                     )
 
                 tokens = await response.json()

@@ -246,9 +246,10 @@ async def async_setup_entry(
         # Check if entities are actually in the entity registry
         entity_registry = er.async_get(hass)
         red_energy_entities = [entity for entity in entity_registry.entities.values() if entity.platform == DOMAIN]
+        # unique_ids, not entity_ids: those are built from the address.
         _LOGGER.debug("Found %d Red Energy entities in entity registry: %s",
                      len(red_energy_entities),
-                     [entity.entity_id for entity in red_energy_entities[:10]])  # Show first 10
+                     [entity.unique_id for entity in red_energy_entities[:10]])  # Show first 10
 
         # Remove stale entities left over from a previous account/service
         # selection (e.g. a service later removed from an account, or a
@@ -260,7 +261,7 @@ async def async_setup_entry(
             if entity.unique_id not in current_unique_ids:
                 _LOGGER.info(
                     "Removing stale entity no longer produced by current configuration: %s",
-                    entity.entity_id,
+                    entity.unique_id,
                 )
                 entity_registry.async_remove(entity.entity_id)
         

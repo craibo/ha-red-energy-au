@@ -36,7 +36,7 @@ A comprehensive Home Assistant custom integration for Red Energy (Australian ene
 ### 🔧 **Configuration & Management**
 - **UI-First Setup**: Complete configuration through Home Assistant UI
 - **Flexible Polling**: Configurable update intervals (15min, 30min (default), 1hour, 2hours, 4hours)
-- **Service Calls**: Manual refresh, credential updates, and data export
+- **Service Calls**: Manual refresh and credential updates
 - **Energy Dashboard Integration**: Native Home Assistant Energy dashboard support
 
 ## Quick Start
@@ -71,7 +71,7 @@ HACS is now part of Home Assistant core and is called **Marketplace**.
    - **Email and password** — enter your Red Energy account email and password
    - **Google, Apple, Microsoft or emailed code** — for accounts without a password (see [Browser sign-in](#browser-sign-in) below)
 4. All accounts on your Red Energy login are added automatically - electricity and gas are always both monitored (each account is billed as one service, so there's nothing to select)
-5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default)
+5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default). After turning advanced sensors on or off, reload the integration to apply the change. A changed polling interval applies straight away, but currently goes back to 30 minutes when the integration is reloaded or Home Assistant restarts
 
 ⚠️ **Important**: This integration uses the real Red Energy API. You must have valid Red Energy account credentials to use this integration.
 
@@ -198,7 +198,7 @@ These reconstructed values are calculations derived by the integration from Red 
 
 **Limitations:**
 - The calculation uses the account's *current* plan rates for every interval in the queried period, because historical tariff-rate data isn't available from the API. A tariff-rate change partway through the analysed period will therefore skew reconstruction for the days before the change
-- Individual intervals are excluded from inference when their pricing can't be reliably resolved (e.g. an unknown tariff, or rates that can't be distinguished from one another); the integration tracks accepted/rejected interval counts and rejection reasons internally for diagnostic purposes
+- Individual intervals are excluded from inference when their pricing can't be reliably resolved (e.g. an unknown tariff, or rates that can't be distinguished from one another); the CL2 Inferred Energy sensor exposes accepted/rejected interval counts and rejection reasons as attributes
 
 ### Diagnostics Button
 Each device has its own **Refresh metadata** button. Pressing it on any device triggers a full metadata + usage refresh for every account on the config entry (not just that one device) - it's duplicated per device purely so the action is reachable no matter which device you're viewing.
@@ -228,12 +228,11 @@ If `lastBillDate` is unavailable (new accounts or API issues), the integration u
 
 ### Viewing Your Current Period
 
-Each sensor includes the current calculation period in its attributes:
+Many of the usage and cost sensors describe the current calculation period in a `period` attribute, and some also give its `from_date` and `to_date`:
 ```yaml
 period: "28 days (since last bill)"
-period_days: 28
-start_date: "2025-09-09T00:00:00"
-end_date: "2025-10-07T12:34:56"
+from_date: "2025-09-09"
+to_date: "2025-10-07"
 ```
 
 ## Service Calls
@@ -245,16 +244,12 @@ data: {}
 ```
 
 ### Export Usage Data
-```yaml
-service: red_energy.export_data
-data:
-  format: json  # or csv
-  days: 30      # 1-365 days
-```
+
+`red_energy.export_data` is registered, but it does not currently work: it produces no file or other output, and the call fails on supported Home Assistant versions. Use Home Assistant's history download instead.
 
 ### Update Credentials
 
-For accounts set up with an email and password. Accounts that use [Browser sign-in](#browser-sign-in) re-authenticate through the **Re-authenticate** notification instead.
+For accounts set up with an email and password. The `username` must match the one the integration was set up with. The new password is used until the next reload or restart; it is not saved to the integration's configuration. Accounts that use [Browser sign-in](#browser-sign-in) re-authenticate through the **Re-authenticate** notification instead.
 
 ```yaml
 service: red_energy.update_credentials
@@ -304,8 +299,8 @@ The daily and current-period sensors are unchanged and can still be used on dash
 - Check for account lockouts on Red Energy website
 - Ensure VPN is disabled during authentication
 
-**Usage sensors disabled and showing "Unknown" on a device**
-- If the account has a BASIC (manual-read) meter, Red Energy's API has no interval usage data for it - usage-dependent sensors are created disabled by default rather than sitting enabled with no value. Metadata sensors (NMI, balance, bill dates, etc.) still work normally
+**No daily usage sensors on a device**
+- Gas and BASIC (manual-read) meters have no interval usage data, so the daily and current-period usage sensors aren't created for them. They get the [Billed Usage](#core-sensors-always-available) sensors instead, which stay unknown until a bill has been issued
 
 **Projected Net Cost / Projected Charges are unavailable**
 - Both need a next bill date and usage so far in the current billing period. Projected Charges also needs a daily service/supply rate on the plan
@@ -314,8 +309,31 @@ The daily and current-period sensors are unchanged and can still be used on dash
 **Usage data looks a day old, or didn't change after a refresh**
 - Red Energy publishes usage once a day (see [Data Update Limitations](#important-data-update-limitations)), so the latest data is normally yesterday's or the day before's. A shorter polling interval won't change this
 
-**"Re-authenticate" notification appears**
-- Red Energy ended the session. Follow the steps under [Browser sign-in](#browser-sign-in), or for password accounts use the `red_energy.update_credentials` service
+**"Re-authenticate" notification appears** *(browser sign-in accounts only)*
+- Red Energy ended the session. Follow the steps under [Browser sign-in](#browser-sign-in)
+
+## Sharing Logs and Diagnostics
+
+To collect debug logs, add this to `configuration.yaml` and restart Home Assistant:
+
+```yaml
+logger:
+  logs:
+    custom_components.red_energy: debug
+```
+
+Read anything you are about to post in a public issue first.
+
+**Integration logs** (`custom_components.red_energy`)
+- Left out: passwords and sign-in tokens, your name, email, phone, birth date and street address, and the contents of API responses and sign-in error responses (only their shape: types, lengths and field names). Property IDs built from your address appear as `synthetic_account_1`, `synthetic_account_2`, ...
+- **Included**: account numbers, consumer numbers and property numbers (kept for debugging; they are also part of unique IDs), bill dates, usage and cost figures, and error messages returned by Red Energy's data API. Remove any you don't want to share
+
+**Other Home Assistant log lines** are not filtered by this integration. Lines from Home Assistant itself can include the integration entry's title (your name), device names (your address and account number) and entity IDs (built from the device name).
+
+**Diagnostics download**
+- Redacted: your name, email, phone and address, and account, consumer and property numbers (accounts appear as `account_1`, `account_2`, ...). Errors are reported by type only
+- **Included**: usage and cost totals and statistics, dates and timestamps, the number of accounts and services, internal Home Assistant IDs, and the lengths of some redacted values. Home Assistant adds its own system information to the file
+- **File name**: a diagnostics file downloaded from a *device* page has the device name (your address and account number) in its file name. Rename it before attaching it, or download from the integration entry instead
 
 ## Contributing
 
@@ -340,7 +358,8 @@ pip install -r requirements-test.txt
 # Run tests
 pytest tests/ -v
 
-# Lint
+# Lint (flake8 isn't in requirements-test.txt)
+pip install flake8
 flake8 custom_components --count --select=E9,F63,F7,F82 --show-source --statistics
 ```
 
@@ -361,7 +380,6 @@ Branch from `main`, bump the `version` in `custom_components/red_energy/manifest
 
 ### For Property Managers
 - Monitor multiple properties from a single interface
-- Generate automated usage reports
 - Set up cost monitoring and budget alerts
 - Track property-specific usage patterns
 
