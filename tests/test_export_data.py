@@ -159,9 +159,38 @@ async def test_csv_formula_cells_are_neutralised(text):
     assert export.csv_safe(text) == "'" + text
 
 
+@pytest.mark.parametrize("text", [
+    " =1+1", "   +1", "\u00a0=1+1", "\u3000@cmd", " \u00a0 -1", "\ufeff=1+1", "\u200b=1+1",
+    "\uff1d1+1", "\uff0b1", "\uff0d1", "\uff20cmd", " \uff1d1", "|cmd", " |cmd", "\uff5ccmd",
+], ids=ascii)
+async def test_disguised_csv_formula_cells_are_neutralised(text):
+    assert export.csv_safe(text) == "'" + text
+
+
+async def test_negative_numbers_stay_numeric_in_the_file(real_hass, red_energy):
+    normal_day = red_energy.day
+
+    def solar_day(when):
+        raw = normal_day(when)
+        raw["halfHours"][0]["generationKwh"] = 4.0
+        return raw
+
+    red_energy.day = solar_day
+    await add_entry(real_hass)
+
+    await _export(real_hass, format="csv", days=1)
+
+    [path] = _exports(real_hass)
+    [row] = csv.DictReader(io.StringIO(path.read_text()))
+    assert row["usage"] == "-2.5"
+
+
 async def test_csv_numbers_and_plain_text_are_untouched():
     assert export.csv_safe(-1.5) == -1.5
     assert export.csv_safe("kWh") == "kWh"
+    assert export.csv_safe(" kWh") == " kWh"
+    assert export.csv_safe("a|b=c") == "a|b=c"
+    assert export.csv_safe("") == ""
     assert export.csv_safe(None) is None
 
 

@@ -10,6 +10,7 @@ import csv
 import io
 import json
 import os
+import re
 import secrets
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -46,7 +47,12 @@ CSV_COLUMNS = tuple(dict.fromkeys(
     ("account", "service", "consumer_number", "record_type", *DAILY_FIELDS, *BILLED_FIELDS)
 ))
 
-_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+# "|" and the full-width forms (U+FF1D and friends) are read as formulas too.
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "|", "\uff1d", "\uff0b", "\uff0d", "\uff20", "\uff5c")
+_CSV_CONTROL_PREFIXES = ("\t", "\r", "\n")
+# Leading characters a spreadsheet may skip over; the last two (BOM and
+# zero-width space) don't count as whitespace to str.isspace().
+_CSV_IGNORABLE = re.compile(r"^[\s\ufeff\u200b]+")
 
 
 async def async_export_usage(
@@ -162,8 +168,14 @@ async def _async_export_service(
 
 
 def csv_safe(value: Any) -> Any:
-    """Stop spreadsheet programs running a text cell as a formula."""
-    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+    """Stop spreadsheet programs running a text cell as a formula.
+
+    Numbers are not strings, so negative figures are left as they are.
+    """
+    if isinstance(value, str) and (
+        value.startswith(_CSV_CONTROL_PREFIXES)
+        or _CSV_IGNORABLE.sub("", value).startswith(_CSV_FORMULA_PREFIXES)
+    ):
         return f"'{value}"
     return value
 
