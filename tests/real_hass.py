@@ -104,6 +104,11 @@ def red_energy(monkeypatch):
         api._access_token = f"token-for-{password}"
         return True
 
+    async def authenticate_with_refresh_token(api, refresh_token):
+        api._access_token = "token-from-refresh"
+        api._refresh_token = refresh_token
+        return True
+
     async def get_customer_data(api):
         return dict(CUSTOMER)
 
@@ -122,6 +127,7 @@ def red_energy(monkeypatch):
     for module in (coordinator, config_flow):
         monkeypatch.setattr(module, "async_get_clientsession", lambda hass: MagicMock())
     monkeypatch.setattr(RedEnergyAPI, "authenticate", authenticate)
+    monkeypatch.setattr(RedEnergyAPI, "authenticate_with_refresh_token", authenticate_with_refresh_token)
     monkeypatch.setattr(RedEnergyAPI, "get_customer_data", get_customer_data)
     monkeypatch.setattr(RedEnergyAPI, "get_properties", get_properties)
     monkeypatch.setattr(RedEnergyAPI, "get_usage_data", get_usage_data)

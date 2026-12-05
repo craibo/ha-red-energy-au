@@ -95,7 +95,7 @@ def test_config_flow_options_updated():
     assert "CONF_SCAN_INTERVAL" in content
     assert "CONF_ENABLE_ADVANCED_SENSORS" in content
     assert "interval_options" in content
-    assert "coordinator.update_interval" in content
+    assert "OptionsFlowWithReload" in content
 
 
 

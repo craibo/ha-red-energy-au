@@ -71,7 +71,7 @@ HACS is now part of Home Assistant core and is called **Marketplace**.
    - **Email and password** — enter your Red Energy account email and password
    - **Google, Apple, Microsoft or emailed code** — for accounts without a password (see [Browser sign-in](#browser-sign-in) below)
 4. All accounts on your Red Energy login are added automatically - electricity and gas are always both monitored (each account is billed as one service, so there's nothing to select)
-5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default). After turning advanced sensors on or off, reload the integration to apply the change.
+5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default). Saving changed options reloads the integration, so they apply straight away.
 
 ⚠️ **Important**: This integration uses the real Red Energy API. You must have valid Red Energy account credentials to use this integration.
 
@@ -151,7 +151,7 @@ Gas and BASIC meters are read manually, so Red Energy has no daily or half-hourl
 One diagnostic sensor per rate on the account's actual plan (e.g. Peak, Off-Peak, Shoulder, Supply, Demand, or tiered gas usage steps), named `Rate {rate description}`. The state is the rate in dollars including GST; unit, excl-GST rate, and step description are exposed as attributes. The number of these sensors depends entirely on the plan's tariff structure.
 
 ### Advanced Sensors (Optional)
-Enabled via the "Advanced Sensors" integration option. **16 sensors for interval electricity accounts, none for gas or BASIC-meter accounts** (they all need daily interval usage, which those meters don't have). This count does **not** include the CL2/TOU Reconstruction sensors described further below, which are conditional and not present on every electricity account.
+Enabled via the "Advanced Sensors" integration option. Turning it off removes these entities (their recorded history stays in Home Assistant); turning it back on recreates them. **16 sensors for interval electricity accounts, none for gas or BASIC-meter accounts** (they all need daily interval usage, which those meters don't have). This count does **not** include the CL2/TOU Reconstruction sensors described further below, which are conditional and not present on every electricity account.
 
 **Statistical Analysis:**
 - Daily Average - Arithmetic mean of the available daily usage records in the *current billing period*. Early in a new billing period this may be based on only a small number of days

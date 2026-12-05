@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import timedelta
 from typing import Any
 
 import aiohttp
@@ -346,8 +345,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return RedEnergyOptionsFlowHandler()
 
 
-class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
-    """Red Energy config flow options handler."""
+class RedEnergyOptionsFlowHandler(config_entries.OptionsFlowWithReload):
+    """Red Energy config flow options handler.
+
+    Saving changed options reloads the entry. Don't add an update listener
+    instead: the coordinator writes rotated refresh tokens to the entry data,
+    which must not trigger a reload.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -400,30 +404,9 @@ class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
                         "services": [SERVICE_TYPE_ELECTRICITY, SERVICE_TYPE_GAS],
                     },
                 )
-                await self.hass.config_entries.async_reload(entry.entry_id)
-
-            # Update coordinator polling interval if changed. The coordinator
-            # may not be available (e.g. setup failed or is still retrying),
-            # in which case there's nothing running to update live - the
-            # entry data change above still applies on the next successful
-            # setup, so this must degrade gracefully rather than crash the
-            # options form.
-            coordinator = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("coordinator")
-
-            if coordinator is not None:
-                new_interval_seconds = SCAN_INTERVAL_OPTIONS[
-                    resolve_scan_interval_key(user_input.get(CONF_SCAN_INTERVAL))
-                ]
-
-                if new_interval_seconds != coordinator.update_interval.total_seconds():
-                    coordinator.update_interval = timedelta(seconds=new_interval_seconds)
-                    _LOGGER.info("Updated polling interval to %d seconds", new_interval_seconds)
-            else:
-                _LOGGER.warning(
-                    "Coordinator not available for entry %s - options saved, "
-                    "polling interval will apply on next successful setup",
-                    entry.entry_id,
-                )
+                # OptionsFlowWithReload only reloads when the options change.
+                if user_input == dict(entry.options):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
             return self.async_create_entry(title="", data=user_input)
 

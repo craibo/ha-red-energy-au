@@ -79,6 +79,8 @@ coordinator.py       → polls API on schedule (default 30min), caches data in s
 sensor.py            → CoordinatorEntity subclasses that read from coordinator.data
 ```
 
+Saving changed options reloads the entry (`OptionsFlowWithReload`). There is deliberately no update listener: rotated refresh tokens are written to `entry.data` and must not reload. The polling interval is read from `entry.options` when the coordinator is created.
+
 **Important**: Red Energy's API only updates usage data once daily (~3am AEST). Polling more frequently than 30 minutes has no benefit.
 
 ### Key API Endpoints (via `api.py`)
