@@ -295,14 +295,14 @@ class RedEnergyConfigMigrator:
                 
                 if old_device:
                     _LOGGER.info(
-                        "Found orphaned device with old identifier: %s (ID: %s, Name: %s)",
-                        old_identifier, old_device.id, old_device.name
+                        "Found orphaned device with old identifier: %s (ID: %s)",
+                        old_identifier, old_device.id
                     )
                     
                     # Remove the orphaned device
                     device_registry.async_remove_device(old_device.id)
                     cleaned_devices += 1
-                    _LOGGER.info("Removed orphaned device: %s", old_device.name)
+                    _LOGGER.info("Removed orphaned device: %s", old_device.id)
             
             if cleaned_devices > 0:
                 _LOGGER.info("Successfully cleaned up %d orphaned device(s)", cleaned_devices)
@@ -570,7 +570,7 @@ class RedEnergyConfigMigrator:
                 device_registry.async_update_device(
                     device.id, new_identifiers={(DOMAIN, new_id)}
                 )
-                _LOGGER.info("Migrated device %s identifier from %s to %s", device.name, old_id, new_id)
+                _LOGGER.info("Migrated device %s identifier from %s to %s", device.id, old_id, new_id)
 
             self.hass.config_entries.async_update_entry(config_entry, data=new_data)
 

@@ -16,6 +16,7 @@ from .api import RedEnergyAPI, RedEnergyAPIError, RedEnergyAuthError
 from .cl2_inference import infer_cl2_interval, resolve_rate_roles
 from .data_validation import (
     DataValidationError,
+    describe_shape,
     validate_billed_usage,
     validate_customer_data,
     validate_meter_reading,
@@ -265,22 +266,21 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
             
             for property_data in self._properties:
                 property_id = property_data.get("id")
-                property_name = property_data.get("name", "Unknown")
                 
-                _LOGGER.debug("Processing property: ID='%s' (type: %s), Name='%s'", property_id, type(property_id), property_name)
+                _LOGGER.debug("Processing property: ID='%s' (type: %s)", property_id, type(property_id))
                 
                 # Convert to string for comparison since selected_accounts are strings
                 property_id_str = str(property_id)
                 if property_id_str not in self.selected_accounts:
                     _LOGGER.info(
-                        "Property '%s' (ID: %s) not in selected_accounts %s - SKIPPING",
-                        property_name, property_id, self.selected_accounts
+                        "Property %s not in selected_accounts %s - SKIPPING",
+                        property_id, self.selected_accounts
                     )
                     skipped_properties += 1
                     continue
                 
                 matched_properties += 1
-                _LOGGER.debug("Property '%s' (ID: %s) MATCHED - fetching usage data", property_name, property_id_str)
+                _LOGGER.debug("Property %s MATCHED - fetching usage data", property_id_str)
                 
                 property_services = property_data.get("services", [])
                 _LOGGER.debug("  Property has %d services: %s", 
@@ -327,8 +327,7 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
                             consumer_number, start_date, end_date
                         )
                         
-                        _LOGGER.debug("    Raw usage API response type: %s", type(raw_usage))
-                        _LOGGER.debug("    Raw usage API response: %s", raw_usage)
+                        _LOGGER.debug("    Usage result: %s", describe_shape(raw_usage))
                         
                         # Check if API returned an error response
                         if isinstance(raw_usage, dict) and raw_usage.get("error"):
@@ -392,12 +391,12 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
                     "services": property_usage,
                 }
                 if property_usage:
-                    _LOGGER.info("Successfully collected usage data for property '%s' with %d services",
-                                property_name, len(property_usage))
+                    _LOGGER.info("Successfully collected usage data for property %s with %d services",
+                                property_id_str, len(property_usage))
                 else:
                     _LOGGER.info(
-                        "No usage data collected for property '%s' - metadata-only sensors will still be created",
-                        property_name,
+                        "No usage data collected for property %s - metadata-only sensors will still be created",
+                        property_id_str,
                     )
             
             _LOGGER.debug("=" * 80)
@@ -526,27 +525,19 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
         """Refresh customer and properties metadata."""
         _LOGGER.info("Refreshing Red Energy metadata (customer and properties)")
         raw_customer_data = await self.api.get_customer_data()
-        _LOGGER.debug("=" * 80)
-        _LOGGER.debug("RAW CUSTOMER API RESPONSE:")
-        _LOGGER.debug("Type: %s", type(raw_customer_data))
-        _LOGGER.debug("Data: %s", raw_customer_data)
-        _LOGGER.debug("=" * 80)
+        # Shapes only: these responses hold the customer's name, birth date,
+        # email, phone and address (see log_shape).
+        _LOGGER.debug("Customer response: %s", describe_shape(raw_customer_data))
         self._customer_data = validate_customer_data(raw_customer_data)
-        _LOGGER.info("Validated customer data - ID: %s, Name: %s", 
-                    self._customer_data.get("id"), self._customer_data.get("name"))
+        _LOGGER.info("Validated customer data")
 
         raw_properties = await self.api.get_properties()
-        _LOGGER.debug("=" * 80)
-        _LOGGER.debug("RAW PROPERTIES API RESPONSE:")
-        _LOGGER.debug("Type: %s", type(raw_properties))
-        _LOGGER.debug("Count: %d", len(raw_properties) if isinstance(raw_properties, list) else 0)
-        _LOGGER.debug("Data: %s", raw_properties)
-        _LOGGER.debug("=" * 80)
+        _LOGGER.debug("Properties response: %s", describe_shape(raw_properties))
         self._properties = validate_properties_data(raw_properties)
         _LOGGER.info("Validated %d properties", len(self._properties))
         for prop in self._properties:
-            _LOGGER.debug("  - Property ID: %s, Name: %s, Services: %s", 
-                        prop.get("id"), prop.get("name"), 
+            _LOGGER.debug("  - Property ID: %s, Services: %s",
+                        prop.get("id"),
                         [s.get("type") for s in prop.get("services", [])])
 
     async def async_refresh_metadata_and_usage(self) -> None:

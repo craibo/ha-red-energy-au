@@ -52,7 +52,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         username = call.data["username"]
         password = call.data["password"]
         
-        _LOGGER.info("Credential update requested for user %s", username)
+        _LOGGER.info("Credential update requested")
         
         # Find coordinator matching the username
         updated = False
@@ -64,16 +64,16 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                         username, password
                     )
                     if success:
-                        _LOGGER.info("Successfully updated credentials for %s", username)
+                        _LOGGER.info("Successfully updated credentials")
                         updated = True
                     else:
-                        _LOGGER.error("Failed to validate new credentials for %s", username)
+                        _LOGGER.error("Failed to validate new credentials")
                 except Exception as err:
-                    _LOGGER.error("Error updating credentials for %s: %s", username, err)
+                    _LOGGER.error("Error updating credentials: %s", err)
                 break
         
         if not updated:
-            _LOGGER.warning("No matching coordinator found for username %s", username)
+            _LOGGER.warning("No matching coordinator found for that username")
     
     async def async_export_data(call: ServiceCall) -> None:
         """Service call to export usage data."""

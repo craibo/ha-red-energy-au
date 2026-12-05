@@ -341,7 +341,7 @@ class BulkOperationManager:
             # Process results
             for (username, _), result in zip(tasks, batch_results):
                 if isinstance(result, Exception):
-                    _LOGGER.error("Failed to refresh coordinator %s: %s", username, result)
+                    _LOGGER.error("Failed to refresh a coordinator: %s", result)
                     results[username] = False
                 else:
                     results[username] = result
