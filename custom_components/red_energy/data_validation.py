@@ -7,6 +7,33 @@ from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
+# Users paste DEBUG logs into public GitHub issues, and Red Energy's responses
+# carry the customer's name, birth date, email, phone, loyalty number and
+# address. Log a payload's shape (types, lengths, key names) instead: it is
+# enough to debug a changed response and carries none of that.
+_MAX_KEYS = 40
+
+
+def _keys(value: dict[Any, Any]) -> str:
+    keys = [str(key) for key in value]
+    shown = ", ".join(keys[:_MAX_KEYS])
+    if len(keys) > _MAX_KEYS:
+        shown += f", ... (+{len(keys) - _MAX_KEYS})"
+    return f"dict(keys: {shown})"
+
+
+def describe_shape(value: Any) -> str:
+    """Return a value-free description: type, length and key names."""
+    if isinstance(value, dict):
+        return _keys(value)
+    if isinstance(value, list):
+        if not value:
+            return "list[0]"
+        first = value[0]
+        inner = _keys(first) if isinstance(first, dict) else type(first).__name__
+        return f"list[{len(value)}] of {inner}"
+    return type(value).__name__
+
 
 class DataValidationError(Exception):
     """Exception raised when data validation fails."""
@@ -37,7 +64,7 @@ def validate_customer_data(data: dict[str, Any]) -> dict[str, Any]:
     if not customer_id:
         email = data.get("email") or data.get("emailAddress") or "unknown@redenergy.com.au"
         customer_id = f"customer_{email.split('@')[0]}"
-        _LOGGER.info("No customer ID found in API response, generated synthetic ID: %s", customer_id)
+        _LOGGER.info("No customer ID found in API response, generated a synthetic ID")
     
     customer_name = data.get("name") or data.get("customerName") or data.get("displayName") or "Red Energy Customer"
     customer_email = data.get("email") or data.get("emailAddress") or "unknown@redenergy.com.au"
@@ -52,7 +79,7 @@ def validate_customer_data(data: dict[str, Any]) -> dict[str, Any]:
     if phone:
         validated_data["phone"] = str(phone).strip()
     
-    _LOGGER.debug("Validated customer data: %s (ID: %s)", validated_data["name"], validated_data["id"])
+    _LOGGER.debug("Validated customer data")
     return validated_data
 
 
@@ -69,19 +96,18 @@ def validate_properties_data(data: list[dict[str, Any]]) -> list[dict[str, Any]]
     
     for i, property_data in enumerate(data):
         try:
-            _LOGGER.debug("Validating property %d: %s", i, property_data)
+            _LOGGER.debug("Validating property %d: %s", i, describe_shape(property_data))
             validated_property = validate_single_property(property_data)
             validated_properties.append(validated_property)
-            _LOGGER.debug("  Property %d validated successfully: ID=%s, Name=%s", 
-                        i, validated_property.get("id"), validated_property.get("name"))
+            _LOGGER.debug("  Property %d validated successfully: ID=%s", i, validated_property.get("id"))
         except DataValidationError as err:
             _LOGGER.error("  ✗ Property %d validation failed: %s", i, err)
-            _LOGGER.error("     Raw property data: %s", property_data)
+            _LOGGER.error("     Property data shape: %s", describe_shape(property_data))
             # Skip invalid properties rather than failing completely
             continue
     
     if not validated_properties:
-        _LOGGER.error("No valid properties after validation! Original data: %s", data)
+        _LOGGER.error("No valid properties after validation! Response shape: %s", describe_shape(data))
         raise DataValidationError("No valid properties after validation")
     
     _LOGGER.debug("Successfully validated %d of %d properties", len(validated_properties), len(data))
@@ -127,7 +153,7 @@ def validate_single_property(data: dict[str, Any]) -> dict[str, Any]:
         else:
             property_id = f"property_{hash(str(data)) % 100000}"
         
-        _LOGGER.info("No property ID found in API response, generated synthetic ID: %s", property_id)
+        _LOGGER.info("No property ID found in API response, generated a synthetic ID")
     
     # Get property name - try various fields
     property_name = data.get("name") or data.get("propertyName")
@@ -179,8 +205,8 @@ def validate_single_property(data: dict[str, Any]) -> dict[str, Any]:
         "extra_short_form": str(extra_short_form),
     }
     
-    _LOGGER.debug("Validated property: %s (ID: %s) with %d services", 
-                validated_property["name"], validated_property["id"], len(validated_property["services"]))
+    _LOGGER.debug("Validated property %s with %d services",
+                validated_property["id"], len(validated_property["services"]))
     return validated_property
 
 
@@ -581,16 +607,16 @@ def validate_billed_usage(data: Any) -> dict[str, Any] | None:
     periods = []
     for entry in data:
         if not isinstance(entry, dict):
-            _LOGGER.warning("Skipping non-dict billed usage period: %s", entry)
+            _LOGGER.warning("Skipping non-dict billed usage period: %s", describe_shape(entry))
             continue
         try:
             from_date = datetime.strptime(entry["fromDate"], "%Y-%m-%d").date()
             to_date = datetime.strptime(entry["toDate"], "%Y-%m-%d").date()
         except (KeyError, TypeError, ValueError):
-            _LOGGER.warning("Skipping billed usage period with invalid dates: %s", entry)
+            _LOGGER.warning("Skipping billed usage period with invalid dates: %s", describe_shape(entry))
             continue
         if to_date < from_date:
-            _LOGGER.warning("Skipping billed usage period ending before it starts: %s", entry)
+            _LOGGER.warning("Skipping billed usage period ending before it starts: %s", describe_shape(entry))
             continue
         periods.append((from_date, to_date, entry))
 

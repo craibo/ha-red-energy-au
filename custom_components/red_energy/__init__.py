@@ -60,8 +60,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     services = entry.data.get("services", [SERVICE_TYPE_ELECTRICITY])
     
     _LOGGER.debug(
-        "Configuration: username=%s, accounts=%s, services=%s",
-        username,
+        "Configuration: accounts=%s, services=%s",
         selected_accounts,
         services
     )

@@ -46,7 +46,7 @@ class RedEnergyDeviceManager:
             
             if device:
                 devices[account_id] = device
-                _LOGGER.debug("Created device for property %s: %s", account_id, device.name)
+                _LOGGER.debug("Created device for property %s", account_id)
 
         return devices
 
@@ -256,7 +256,7 @@ class RedEnergyDeviceManager:
             
             _LOGGER.debug(
                 "Updated device %s model to %s for services %s",
-                device.name, new_model, new_services
+                device.id, new_model, new_services
             )
             return True
             
