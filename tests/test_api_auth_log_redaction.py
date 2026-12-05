@@ -7,28 +7,42 @@ authorization code must not appear in any log record.
 from __future__ import annotations
 
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
 import pytest
 
-from custom_components.red_energy.api import RedEnergyAPI, RedEnergyAuthError
+from custom_components.red_energy.api import (
+    RedEnergyAPI,
+    RedEnergyAPIError,
+    RedEnergyAuthError,
+    RedEnergyCallbackError,
+)
 
 SESSION_TOKEN = "sess-SECRET-123"
 AUTH_CODE = "code-SECRET-456"
 STATE_TOKEN = "state-SECRET-789"
+BODY_SECRET = "sentinel.person@example.com"
 
 
 class FakeResponse:
-    def __init__(self, status, payload=None, headers=None):
+    def __init__(self, status, payload=None, headers=None, text=""):
         self.status = status
         self._payload = payload
+        self._text = text
         self.headers = headers or {}
 
     async def json(self, content_type="application/json"):
+        if self._payload is None and self._text:
+            raise ValueError("not JSON")
         return self._payload
 
     async def text(self):
-        return ""
+        return self._text
+
+    def raise_for_status(self):
+        if self.status >= 400:
+            raise aiohttp.ClientResponseError(MagicMock(), (), status=self.status)
 
     async def __aenter__(self):
         return self
@@ -97,3 +111,145 @@ async def test_okta_non_success_status_log_omits_state_token(caplog):
 
     assert STATE_TOKEN not in caplog.text
     assert "MFA_REQUIRED" in caplog.text
+
+
+# Error bodies can echo the username or other personal data back, so error
+# paths may log only the status, a safe error code and the body's shape -
+# and must not carry the body in the exception either.
+
+def assert_body_absent(caplog, error) -> None:
+    assert BODY_SECRET not in caplog.text, "response body reached the log"
+    assert BODY_SECRET not in str(error), "response body reached the exception"
+
+
+@pytest.fixture
+def debug_logs(caplog):
+    caplog.set_level(logging.DEBUG, logger="custom_components.red_energy")
+    return caplog
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        FakeResponse(401, {"errorCode": "E0000004", "errorSummary": BODY_SECRET, "login": BODY_SECRET}),
+        FakeResponse(401, text=f"<html>{BODY_SECRET}</html>"),
+        FakeResponse(401, [BODY_SECRET]),
+        FakeResponse(401, {"errorCode": BODY_SECRET}),
+    ],
+    ids=["json", "html", "list", "unsafe-code"],
+)
+async def test_okta_authn_error_omits_body(debug_logs, response):
+    session = MagicMock()
+    session.post = MagicMock(return_value=response)
+
+    with pytest.raises(RedEnergyAuthError, match="HTTP 401") as exc:
+        await RedEnergyAPI(session)._get_session_token("test@example.com", "testpass")
+
+    assert "401" in debug_logs.text
+    assert_body_absent(debug_logs, exc.value)
+
+
+@pytest.mark.asyncio
+async def test_okta_authn_error_keeps_error_code(debug_logs):
+    session = MagicMock()
+    session.post = MagicMock(
+        return_value=FakeResponse(401, {"errorCode": "E0000004", "errorSummary": BODY_SECRET})
+    )
+
+    with pytest.raises(RedEnergyAuthError, match="E0000004"):
+        await RedEnergyAPI(session)._get_session_token("test@example.com", "testpass")
+
+    assert "E0000004" in debug_logs.text
+    assert "errorSummary" in debug_logs.text, "shape (key names) is still logged"
+
+
+@pytest.mark.asyncio
+async def test_authorize_without_redirect_omits_body(debug_logs):
+    session = MagicMock()
+    session.get = MagicMock(return_value=FakeResponse(200, text=f"<html>{BODY_SECRET}</html>"))
+
+    with pytest.raises(RedEnergyAuthError) as exc:
+        await RedEnergyAPI(session)._get_authorization_code(
+            "https://login.example.com/authorize", "token", "client", "challenge"
+        )
+
+    assert "200" in debug_logs.text
+    assert_body_absent(debug_logs, exc.value)
+
+
+@pytest.mark.asyncio
+async def test_authorize_error_redirect_omits_description(debug_logs):
+    location = (
+        "au.com.redenergy://callback?error=access_denied"
+        "&error_description=sentinel.person%40example.com"
+    )
+    session = MagicMock()
+    session.get = MagicMock(return_value=FakeResponse(302, headers={"Location": location}))
+
+    with pytest.raises(RedEnergyAuthError, match="access_denied") as exc:
+        await RedEnergyAPI(session)._get_authorization_code(
+            "https://login.example.com/authorize", "token", "client", "challenge"
+        )
+
+    assert "access_denied" in debug_logs.text
+    assert_body_absent(debug_logs, exc.value)
+
+
+def test_browser_callback_error_omits_description():
+    url = "au.com.redenergy://callback?error=access_denied&error_description=sentinel.person%40example.com"
+
+    with pytest.raises(RedEnergyAuthError, match="access_denied") as exc:
+        RedEnergyAPI.parse_browser_callback(url, "state")
+
+    assert BODY_SECRET not in str(exc.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        FakeResponse(400, {"error": "invalid_grant", "error_description": BODY_SECRET}),
+        FakeResponse(400, text=f"<html>{BODY_SECRET}</html>"),
+    ],
+    ids=["json", "html"],
+)
+async def test_token_exchange_error_omits_body(debug_logs, response):
+    session = MagicMock()
+    session.post = MagicMock(return_value=response)
+
+    with pytest.raises(aiohttp.ClientResponseError) as exc:
+        await RedEnergyAPI(session)._exchange_code_for_tokens(
+            "https://login.example.com/token", "code", "client", "verifier"
+        )
+
+    assert "400" in debug_logs.text
+    assert_body_absent(debug_logs, exc.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (FakeResponse(400, {"error": "invalid_grant", "error_description": BODY_SECRET}), RedEnergyAuthError),
+        (FakeResponse(401, text=f"<html>{BODY_SECRET}</html>"), RedEnergyAuthError),
+        (FakeResponse(503, text=f"<html>{BODY_SECRET}</html>"), RedEnergyAPIError),
+        (FakeResponse(500, {"detail": BODY_SECRET}), RedEnergyAPIError),
+    ],
+    ids=["rejected-json", "rejected-html", "outage-html", "outage-json"],
+)
+async def test_token_refresh_error_omits_body(debug_logs, response, expected):
+    session = MagicMock()
+    session.post = MagicMock(return_value=response)
+    api = RedEnergyAPI(session)
+    api._refresh_token = "refresh-token"
+    api._get_discovery_data = AsyncMock(
+        return_value={"token_endpoint": "https://login.example.com/token"}
+    )
+
+    with pytest.raises(expected, match=f"HTTP {response.status}") as exc:
+        await api._refresh_access_token()
+
+    assert type(exc.value) is expected
+    assert not isinstance(exc.value, RedEnergyCallbackError)
+    assert_body_absent(debug_logs, exc.value)
