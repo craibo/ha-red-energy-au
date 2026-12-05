@@ -244,7 +244,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 self._browser_login = await api.async_create_browser_login()
             except (aiohttp.ClientError, TimeoutError, RedEnergyAPIError) as err:
-                _LOGGER.error("Could not start Red Energy browser sign-in: %s", err)
+                _LOGGER.error("Could not start Red Energy browser sign-in: %s", type(err).__name__)
                 return self.async_abort(reason=ERROR_CANNOT_CONNECT)
 
         if user_input is not None:
@@ -263,10 +263,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except NoAccounts:
                 errors["base"] = ERROR_NO_ACCOUNTS
             except (RedEnergyAPIError, DataValidationError, aiohttp.ClientError, TimeoutError) as err:
-                _LOGGER.error("Red Energy browser sign-in could not connect: %s", err)
+                _LOGGER.error("Red Energy browser sign-in could not connect: %s", type(err).__name__)
                 errors["base"] = ERROR_CANNOT_CONNECT
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Unexpected error during Red Energy browser sign-in")
+            except Exception as err:  # noqa: BLE001
+                # No traceback: its message could quote the sign-in exchange.
+                _LOGGER.error(
+                    "Unexpected error during Red Energy browser sign-in: %s", type(err).__name__
+                )
                 errors["base"] = ERROR_UNKNOWN
             else:
                 unique_id = _browser_unique_id(info[DATA_CUSTOMER_DATA])

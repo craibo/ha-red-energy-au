@@ -171,10 +171,11 @@ class RedEnergyAPI:
             # Re-raise as-is (already logged above), including auth errors
             raise
         except Exception as err:
-            _LOGGER.error("Unexpected error during authentication: %s", err, exc_info=True)
-            raise RedEnergyAPIError(
-                f"Could not complete sign-in: {type(err).__name__}: {err}"
-            ) from err
+            # The type only - no message, traceback or chaining: aiohttp quotes
+            # the request URL, and the authorize URL carries the sessionToken.
+            failure = type(err).__name__
+            _LOGGER.error("Unexpected error during authentication: %s", failure)
+            raise RedEnergyAPIError(f"Could not complete sign-in: {failure}") from None
     
     async def _get_discovery_data(self) -> dict[str, Any]:
         """Get OAuth2 discovery data."""
@@ -367,7 +368,7 @@ class RedEnergyAPI:
         except RedEnergyAPIError:
             raise
         except Exception as err:
-            _LOGGER.error("Unexpected error during credential test: %s", err, exc_info=True)
+            _LOGGER.error("Unexpected error during credential test: %s", type(err).__name__)
             return False
 
     @property
@@ -398,7 +399,8 @@ class RedEnergyAPI:
             authorization_endpoint = discovery_data["authorization_endpoint"]
         except (aiohttp.ClientError, TimeoutError, KeyError) as err:
             _LOGGER.warning(
-                "Okta discovery unavailable (%s) - using default authorize URL", err
+                "Okta discovery unavailable (%s) - using default authorize URL",
+                type(err).__name__,
             )
             authorization_endpoint = self.AUTHORIZE_URL
         code_verifier = self._generate_code_verifier()
@@ -444,17 +446,21 @@ class RedEnergyAPI:
         """Exchange a pasted callback URL's code for access/refresh tokens."""
         code = self.parse_browser_callback(callback_url, login.state)
         async with self._auth_lock:
-            discovery_data = await self._get_discovery_data()
             try:
-                await self._exchange_code_for_tokens(
-                    discovery_data["token_endpoint"], code, CLIENT_ID, login.code_verifier
-                )
-            except aiohttp.ClientResponseError as err:
-                if err.status in (400, 401):
-                    raise RedEnergyCallbackError(
-                        "Sign-in code was rejected or has expired", "expired"
-                    ) from err
-                raise
+                discovery_data = await self._get_discovery_data()
+                try:
+                    await self._exchange_code_for_tokens(
+                        discovery_data["token_endpoint"], code, CLIENT_ID, login.code_verifier
+                    )
+                except aiohttp.ClientResponseError as err:
+                    if err.status in (400, 401):
+                        raise RedEnergyCallbackError(
+                            "Sign-in code was rejected or has expired", "expired"
+                        ) from None
+                    raise
+            except aiohttp.ClientError as err:
+                # aiohttp's text can quote what was sent or received.
+                raise aiohttp.ClientError(f"Sign-in failed: {type(err).__name__}") from None
         if not self._refresh_token:
             raise RedEnergyAuthError(
                 "Red Energy did not issue a refresh token for this sign-in"
@@ -639,6 +645,15 @@ class RedEnergyAPI:
     
     async def _refresh_access_token(self) -> None:
         """Refresh the access token using refresh token."""
+        try:
+            await self._request_token_refresh()
+        except aiohttp.ClientError as err:
+            # aiohttp's text can quote what was sent or received. Still a
+            # ClientError, so the coordinator retries it as before.
+            raise aiohttp.ClientError(f"Token refresh failed: {type(err).__name__}") from None
+
+    async def _request_token_refresh(self) -> None:
+        """Make the refresh_token grant request."""
         if not self._refresh_token:
             raise RedEnergyAuthError("No refresh token available")
         
