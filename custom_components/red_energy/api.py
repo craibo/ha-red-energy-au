@@ -334,12 +334,18 @@ class RedEnergyAPI:
                 self._token_expires = datetime.now() + timedelta(seconds=expires_in)
     
     async def test_credentials(self, username: str, password: str) -> bool:
-        """Test if credentials are valid by attempting full authentication."""
+        """Test if credentials are valid by attempting full authentication.
+
+        Raises RedEnergyAPIError if Red Energy couldn't be reached, so a
+        network problem isn't reported as a wrong password.
+        """
         try:
             _LOGGER.debug("Testing credentials")
             # Perform full authentication to get access token
             return await self.authenticate(username, password)
         except RedEnergyAuthError as err:
+            if isinstance(err.__cause__, (aiohttp.ClientError, TimeoutError)):
+                raise RedEnergyAPIError(f"Could not reach Red Energy: {err}") from err
             _LOGGER.debug("Credential test failed with RedEnergyAuthError: %s", err)
             return False
         except Exception as err:

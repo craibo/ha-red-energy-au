@@ -1,6 +1,7 @@
 """Test the Red Energy config flow."""
 from __future__ import annotations
 
+import aiohttp
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant import config_entries
@@ -15,6 +16,7 @@ from custom_components.red_energy.const import (
     ERROR_CANNOT_CONNECT,
     ERROR_NO_ACCOUNTS,
 )
+from custom_components.red_energy.api import RedEnergyAPI
 from custom_components.red_energy.config_flow import (
     CannotConnect,
     InvalidAuth,
@@ -249,3 +251,40 @@ async def test_validate_input_no_properties_raises_no_accounts():
 def test_domain_constant():
     """Test that domain constant is correct."""
     assert DOMAIN == "red_energy"
+
+async def _submit_password_step(api):
+    from custom_components.red_energy.config_flow import ConfigFlow
+    flow = ConfigFlow()
+    flow.hass = MagicMock()
+
+    with patch(
+        "custom_components.red_energy.config_flow.async_get_clientsession"
+    ), patch(
+        "custom_components.red_energy.config_flow.RedEnergyAPI", return_value=api
+    ):
+        return await flow.async_step_password(MOCK_USER_INPUT)
+
+
+@pytest.mark.asyncio
+async def test_rejected_credentials_show_auth_error():
+    """validate_input's own InvalidAuth must not become UnknownError."""
+    api = MagicMock()
+    api.test_credentials = AsyncMock(return_value=False)
+
+    result = await _submit_password_step(api)
+
+    assert result["errors"] == {"base": ERROR_AUTH_FAILED}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "network_error", [aiohttp.ClientConnectionError("down"), TimeoutError()], ids=["client", "timeout"]
+)
+async def test_network_failure_during_sign_in_shows_cannot_connect(network_error):
+    """A connection problem must not be reported as a wrong password."""
+    api = RedEnergyAPI(MagicMock())
+    api._get_session_token = AsyncMock(side_effect=network_error)
+
+    result = await _submit_password_step(api)
+
+    assert result["errors"] == {"base": ERROR_CANNOT_CONNECT}

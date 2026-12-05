@@ -137,7 +137,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
             raise InvalidAuth
         
         return await _async_fetch_account_info(api)
-    except NoAccounts:
+    except (InvalidAuth, NoAccounts):
+        # Our own errors: don't let the catch-all below turn them into UnknownError.
         raise
     except RedEnergyAuthError as err:
         _LOGGER.error(
