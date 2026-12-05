@@ -175,3 +175,49 @@ async def test_rejected_sign_in_keeps_the_client_tokens():
         await api.authenticate(FAKE_EMAIL, "wrong")
 
     assert (api._access_token, api._refresh_token) == ("access", "refresh")
+
+
+async def _two_entries_for_one_login(hass, red_energy):
+    """Two entries whose usernames differ only in capitals."""
+    red_energy.properties = [raw_property(), raw_property("2000002", consumer="4000004")]
+    first = await add_entry(hass)
+    second = await add_entry(
+        hass, data=_entry_data("Test@Example.com", "2000002"), unique_id="Test@Example.com"
+    )
+    red_energy.password = NEW_PASSWORD
+    red_energy.authenticated_with.clear()
+    return first, second
+
+
+async def test_matching_entries_are_checked_once_and_all_saved(
+    real_hass, red_energy, monkeypatch
+):
+    first, second = await _two_entries_for_one_login(real_hass, red_energy)
+    sign_in = RedEnergyAPI.authenticate
+
+    async def only_once(api, username, password):
+        await sign_in(api, username, password)
+        # Anything after the first sign-in would now fail.
+        red_energy.auth_error = RedEnergyAPIError("Could not reach Red Energy")
+        return True
+
+    monkeypatch.setattr(RedEnergyAPI, "authenticate", only_once)
+
+    await _update(real_hass)
+
+    assert red_energy.authenticated_with == [NEW_PASSWORD]
+    for entry in (first, second):
+        assert entry.data["password"] == NEW_PASSWORD
+        assert _coordinator(real_hass, entry).password == NEW_PASSWORD
+    assert second.data["username"] == "Test@Example.com"
+
+
+async def test_failure_saves_none_of_the_matching_entries(real_hass, red_energy):
+    first, second = await _two_entries_for_one_login(real_hass, red_energy)
+
+    with pytest.raises(HomeAssistantError, match="unchanged"):
+        await _update(real_hass, password="not-the-password")
+
+    for entry in (first, second):
+        assert entry.data["password"] == FAKE_PASSWORD
+        assert _coordinator(real_hass, entry).password == FAKE_PASSWORD

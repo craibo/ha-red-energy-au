@@ -61,34 +61,50 @@ def _password_entries(hass: HomeAssistant, username: str) -> list[ConfigEntry]:
 
 
 async def _async_update_password(hass: HomeAssistant, username: str, password: str) -> None:
-    """Check a new password with Red Energy and, only if it works, save it."""
-    for entry in _password_entries(hass, username):
-        coordinator: RedEnergyDataCoordinator | None = (
-            hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("coordinator")
-        )
-        try:
-            if coordinator is not None:
-                await coordinator.async_refresh_credentials(entry.data[CONF_USERNAME], password)
-            else:
-                # Setup failed, so there is no running client to check with.
-                api = RedEnergyAPI(async_get_clientsession(hass))
-                await api.authenticate(entry.data[CONF_USERNAME], password)
-        except RedEnergyAuthError as err:
-            raise HomeAssistantError(
-                "Red Energy rejected the new password. The saved credentials are unchanged."
-            ) from err
-        except RedEnergyAPIError as err:
-            raise HomeAssistantError(
-                "Could not reach Red Energy to check the new password. "
-                "The saved credentials are unchanged."
-            ) from err
+    """Check a new password with Red Energy and, only if it works, save it.
 
+    Matching entries share one Red Energy login, so the password is checked
+    once and then saved to all of them, or to none.
+    """
+    entries = _password_entries(hass, username)
+    coordinators: dict[str, RedEnergyDataCoordinator] = {
+        entry.entry_id: hass.data[DOMAIN][entry.entry_id]["coordinator"]
+        for entry in entries
+        if entry.entry_id in hass.data.get(DOMAIN, {})
+    }
+    # Prefer a running client: it picks up the new tokens.
+    entry = next((item for item in entries if item.entry_id in coordinators), entries[0])
+    try:
+        if entry.entry_id in coordinators:
+            await coordinators[entry.entry_id].async_refresh_credentials(
+                entry.data[CONF_USERNAME], password
+            )
+        else:
+            # Setup failed, so there is no running client to check with.
+            api = RedEnergyAPI(async_get_clientsession(hass))
+            await api.authenticate(entry.data[CONF_USERNAME], password)
+    except RedEnergyAuthError as err:
+        raise HomeAssistantError(
+            "Red Energy rejected the new password. The saved credentials are unchanged."
+        ) from err
+    except RedEnergyAPIError as err:
+        raise HomeAssistantError(
+            "Could not reach Red Energy to check the new password. "
+            "The saved credentials are unchanged."
+        ) from err
+
+    # No awaits until every entry is saved.
+    for entry in entries:
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_PASSWORD: password}
         )
+        if entry.entry_id in coordinators:
+            coordinators[entry.entry_id].password = password
         _LOGGER.info("Saved new credentials for config entry %s", entry.entry_id)
-        if coordinator is not None:
-            await coordinator.async_request_refresh()
+
+    for entry in entries:
+        if entry.entry_id in coordinators:
+            await coordinators[entry.entry_id].async_request_refresh()
         else:
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
