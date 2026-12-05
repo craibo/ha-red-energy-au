@@ -21,6 +21,7 @@ from homeassistant.helpers import (
     entity,
     entity_registry,
     floor_registry,
+    frame,
     issue_registry,
     label_registry,
     translation,
@@ -135,6 +136,7 @@ def _as_date(value: date) -> date:
 async def real_hass(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     hass.config.skip_pip = True
+    frame.async_setup(hass)
     loader.async_setup(hass)
     hass.config_entries = config_entries.ConfigEntries(hass, {})
     await hass.config_entries.async_initialize()
@@ -184,4 +186,5 @@ async def add_entry(
     )
     await hass.config_entries.async_add(entry)
     await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.LOADED
     return entry

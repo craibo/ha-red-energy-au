@@ -71,7 +71,7 @@ HACS is now part of Home Assistant core and is called **Marketplace**.
    - **Email and password** — enter your Red Energy account email and password
    - **Google, Apple, Microsoft or emailed code** — for accounts without a password (see [Browser sign-in](#browser-sign-in) below)
 4. All accounts on your Red Energy login are added automatically - electricity and gas are always both monitored (each account is billed as one service, so there's nothing to select)
-5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default). After turning advanced sensors on or off, reload the integration to apply the change. A changed polling interval applies straight away, but currently goes back to 30 minutes when the integration is reloaded or Home Assistant restarts
+5. Use the integration's **Configure** options afterwards to choose which accounts to monitor, adjust polling interval, enable advanced sensors, or turn on the [Energy Dashboard statistics](#energy-dashboard-integration) import (off by default). After turning advanced sensors on or off, reload the integration to apply the change.
 
 ⚠️ **Important**: This integration uses the real Red Energy API. You must have valid Red Energy account credentials to use this integration.
 

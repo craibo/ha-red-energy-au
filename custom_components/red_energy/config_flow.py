@@ -24,6 +24,7 @@ from .api import (
     RedEnergyCallbackError,
 )
 from .config_migration import CURRENT_CONFIG_VERSION
+from .coordinator import resolve_scan_interval_key
 from .data_validation import (
     build_property_display_name,
     describe_shape,
@@ -47,7 +48,6 @@ from .const import (
     DATA_ACCOUNTS,
     DATA_CUSTOMER_DATA,
     DATA_SELECTED_ACCOUNTS,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     ERROR_AUTH_FAILED,
     ERROR_BROWSER_SIGN_IN_FAILED,
@@ -411,12 +411,9 @@ class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
             coordinator = self.hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("coordinator")
 
             if coordinator is not None:
-                new_interval_key = user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-                # Convert string key to seconds value
-                if isinstance(new_interval_key, str):
-                    new_interval_seconds = SCAN_INTERVAL_OPTIONS.get(new_interval_key, DEFAULT_SCAN_INTERVAL)
-                else:
-                    new_interval_seconds = new_interval_key
+                new_interval_seconds = SCAN_INTERVAL_OPTIONS[
+                    resolve_scan_interval_key(user_input.get(CONF_SCAN_INTERVAL))
+                ]
 
                 if new_interval_seconds != coordinator.update_interval.total_seconds():
                     coordinator.update_interval = timedelta(seconds=new_interval_seconds)
@@ -432,7 +429,7 @@ class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
 
         # Get current configuration
         current_options = entry.options
-        current_scan_interval = current_options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        current_scan_interval = resolve_scan_interval_key(current_options.get(CONF_SCAN_INTERVAL))
         current_advanced_sensors = current_options.get(CONF_ENABLE_ADVANCED_SENSORS, False)
         current_import_statistics = current_options.get(CONF_IMPORT_STATISTICS, DEFAULT_IMPORT_STATISTICS)
 
@@ -465,13 +462,7 @@ class RedEnergyOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Required(CONF_IMPORT_STATISTICS, default=current_import_statistics): bool,
         })
 
-        # Convert current_scan_interval to minutes for display
-        if isinstance(current_scan_interval, str):
-            current_scan_interval_seconds = SCAN_INTERVAL_OPTIONS.get(current_scan_interval, DEFAULT_SCAN_INTERVAL)
-        else:
-            current_scan_interval_seconds = current_scan_interval
-
-        current_interval_minutes = current_scan_interval_seconds // 60
+        current_interval_minutes = SCAN_INTERVAL_OPTIONS[current_scan_interval] // 60
 
         return self.async_show_form(
             step_id="init",

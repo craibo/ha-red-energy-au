@@ -33,10 +33,12 @@ from .const import (
     BILLED_USAGE_LOOKBACK_DAYS,
     CONF_IMPORT_STATISTICS,
     CONF_REFRESH_TOKEN,
+    CONF_SCAN_INTERVAL,
     DEFAULT_IMPORT_STATISTICS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     GST_MULTIPLIER,
+    SCAN_INTERVAL_OPTIONS,
     SERVICE_TYPE_GAS,
     STATISTICS_BACKFILL_DAYS,
     UPDATE_RETRY_ATTEMPTS,
@@ -46,6 +48,24 @@ from .const import (
 import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def resolve_scan_interval_key(value: Any) -> str:
+    """Return the SCAN_INTERVAL_OPTIONS key for a stored polling interval.
+
+    The options flow stores the key ("1hour"); the number of seconds is also
+    accepted. Anything else, including intervals no longer offered, gets the
+    default.
+    """
+    default_key = None
+    for key, seconds in SCAN_INTERVAL_OPTIONS.items():
+        if value == key or (value == seconds and not isinstance(value, bool)):
+            return key
+        if seconds == DEFAULT_SCAN_INTERVAL:
+            default_key = key
+    if value is not None:
+        _LOGGER.warning("Unsupported polling interval %r, using %s", value, default_key)
+    return default_key
 
 
 def service_has_interval_usage(service: dict[str, Any]) -> bool:
@@ -98,12 +118,15 @@ class RedEnergyDataCoordinator(DataUpdateCoordinator):
         self._customer_data: dict[str, Any] | None = None
         self._properties: list[dict[str, Any]] = []
 
+        options = config_entry.options if config_entry is not None else {}
+        scan_interval_key = resolve_scan_interval_key(options.get(CONF_SCAN_INTERVAL))
+
         super().__init__(
             hass,
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
+            update_interval=timedelta(seconds=SCAN_INTERVAL_OPTIONS[scan_interval_key]),
         )
 
     def _get_billing_period_start(self, service: dict[str, Any], end_date: datetime | None = None) -> datetime:
